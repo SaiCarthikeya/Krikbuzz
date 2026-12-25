@@ -1,0 +1,331 @@
+import { describe, expect, it } from 'vitest';
+import {
+  calculatePredictionPoints,
+  classifyRunBucket,
+  isPredictionBucket,
+} from '../src/engine/predictions.js';
+import {
+  applyDelivery,
+  buildCommentaryTemplate,
+  buildScorecard,
+  calculateRunRate,
+  formatOvers,
+  isInningsComplete,
+  isLegalDelivery,
+  resolveExtraRuns,
+} from '../src/engine/cricket.js';
+
+describe('cricket engine', () => {
+  describe('isLegalDelivery', () => {
+    it('treats null, bye, and legbye as legal deliveries', () => {
+      expect(isLegalDelivery(null)).toBe(true);
+      expect(isLegalDelivery(undefined)).toBe(true);
+      expect(isLegalDelivery('bye')).toBe(true);
+      expect(isLegalDelivery('legbye')).toBe(true);
+    });
+
+    it('treats wide and noball as illegal deliveries', () => {
+      expect(isLegalDelivery('wide')).toBe(false);
+      expect(isLegalDelivery('noball')).toBe(false);
+    });
+  });
+
+  describe('resolveExtraRuns', () => {
+    it('enforces minimum 1 extra run for wide and noball', () => {
+      expect(resolveExtraRuns('wide')).toBe(1);
+      expect(resolveExtraRuns('wide', 0)).toBe(1);
+      expect(resolveExtraRuns('noball', 0)).toBe(1);
+      expect(resolveExtraRuns('wide', 2)).toBe(2);
+    });
+
+    it('preserves explicit extra runs for legal extras and normal balls', () => {
+      expect(resolveExtraRuns(null)).toBe(0);
+      expect(resolveExtraRuns('bye', 2)).toBe(2);
+      expect(resolveExtraRuns('legbye', 1)).toBe(1);
+    });
+  });
+
+  describe('formatOvers', () => {
+    it('formats completed overs and remaining balls accurately', () => {
+      expect(formatOvers(0)).toBe('0.0');
+      expect(formatOvers(1)).toBe('0.1');
+      expect(formatOvers(5)).toBe('0.5');
+      expect(formatOvers(6)).toBe('1.0');
+      expect(formatOvers(7)).toBe('1.1');
+      expect(formatOvers(14)).toBe('2.2');
+      expect(formatOvers(30)).toBe('5.0');
+      expect(formatOvers(-3)).toBe('0.0');
+    });
+  });
+
+  describe('calculateRunRate', () => {
+    it('returns 0 when no legal balls have been bowled', () => {
+      expect(calculateRunRate(0, 0)).toBe(0);
+      expect(calculateRunRate(4, 0)).toBe(0);
+    });
+
+    it('calculates run rate rounded to 2 decimal places', () => {
+      expect(calculateRunRate(12, 6)).toBe(12);
+      expect(calculateRunRate(28, 14)).toBe(12);
+      expect(calculateRunRate(10, 4)).toBe(15);
+      expect(calculateRunRate(7, 9)).toBe(4.67);
+    });
+  });
+
+  describe('isInningsComplete', () => {
+    it('ends innings when all 10 wickets fall', () => {
+      expect(isInningsComplete({ runs: 42, wickets: 10, legalBalls: 12 }, 5, 1, null)).toBe(true);
+    });
+
+    it('ends innings when allotted overs are completed', () => {
+      expect(isInningsComplete({ runs: 50, wickets: 3, legalBalls: 30 }, 5, 1, null)).toBe(true);
+      expect(isInningsComplete({ runs: 50, wickets: 3, legalBalls: 29 }, 5, 1, null)).toBe(false);
+    });
+
+    it('ends innings 2 when target is reached, ignoring target in innings 1', () => {
+      expect(isInningsComplete({ runs: 51, wickets: 2, legalBalls: 20 }, 5, 2, 51)).toBe(true);
+      expect(isInningsComplete({ runs: 50, wickets: 2, legalBalls: 20 }, 5, 2, 51)).toBe(false);
+      expect(isInningsComplete({ runs: 80, wickets: 2, legalBalls: 20 }, 5, 1, 51)).toBe(false);
+    });
+  });
+
+  describe('applyDelivery', () => {
+    it('records a legal scoring shot and advances over position', () => {
+      const result = applyDelivery(
+        { runs: 28, wickets: 1, legalBalls: 14 },
+        { runs: 4, extraType: null, isWicket: false },
+        5,
+        1,
+        null,
+      );
+
+      expect(result.isLegal).toBe(true);
+      expect(result.over).toBe(3);
+      expect(result.ballInOver).toBe(3);
+      expect(result.totalRunsAdded).toBe(4);
+      expect(result.nextState).toEqual({ runs: 32, wickets: 1, legalBalls: 15 });
+      expect(result.scoreAfter).toEqual({
+        runs: 32,
+        wickets: 1,
+        overs: '2.3',
+        runRate: 12.8,
+      });
+      expect(result.isOverComplete).toBe(false);
+      expect(result.isInningsOver).toBe(false);
+    });
+
+    it('handles wide balls without advancing legalBalls or ballInOver', () => {
+      const result = applyDelivery(
+        { runs: 10, wickets: 0, legalBalls: 12 },
+        { runs: 0, extraType: 'wide', isWicket: false },
+        5,
+        1,
+        null,
+      );
+
+      expect(result.isLegal).toBe(false);
+      expect(result.extraRuns).toBe(1);
+      expect(result.totalRunsAdded).toBe(1);
+      expect(result.over).toBe(3);
+      expect(result.ballInOver).toBe(0);
+      expect(result.nextState).toEqual({ runs: 11, wickets: 0, legalBalls: 12 });
+      expect(result.scoreAfter.overs).toBe('2.0');
+      expect(result.isOverComplete).toBe(false);
+    });
+
+    it('adds bat runs plus minimum 1 extra on a no-ball', () => {
+      const result = applyDelivery(
+        { runs: 12, wickets: 1, legalBalls: 6 },
+        { runs: 4, extraType: 'noball', isWicket: false },
+        5,
+        1,
+        null,
+      );
+
+      expect(result.isLegal).toBe(false);
+      expect(result.extraRuns).toBe(1);
+      expect(result.totalRunsAdded).toBe(5);
+      expect(result.nextState).toEqual({ runs: 17, wickets: 1, legalBalls: 6 });
+      expect(result.scoreAfter.overs).toBe('1.0');
+    });
+
+    it('counts bye and legbye as legal deliveries', () => {
+      const bye = applyDelivery(
+        { runs: 5, wickets: 0, legalBalls: 3 },
+        { runs: 0, extraRuns: 2, extraType: 'bye' },
+        5,
+        1,
+        null,
+      );
+      expect(bye.isLegal).toBe(true);
+      expect(bye.nextState).toEqual({ runs: 7, wickets: 0, legalBalls: 4 });
+      expect(bye.ballInOver).toBe(4);
+
+      const legbye = applyDelivery(
+        bye.nextState,
+        { runs: 0, extraRuns: 1, extraType: 'legbye' },
+        5,
+        1,
+        null,
+      );
+      expect(legbye.isLegal).toBe(true);
+      expect(legbye.nextState).toEqual({ runs: 8, wickets: 0, legalBalls: 5 });
+      expect(legbye.ballInOver).toBe(5);
+    });
+
+    it('marks the 6th legal ball as over complete', () => {
+      const result = applyDelivery(
+        { runs: 8, wickets: 0, legalBalls: 5 },
+        { runs: 1 },
+        5,
+        1,
+        null,
+      );
+
+      expect(result.over).toBe(1);
+      expect(result.ballInOver).toBe(6);
+      expect(result.scoreAfter.overs).toBe('1.0');
+      expect(result.isOverComplete).toBe(true);
+      expect(result.isInningsOver).toBe(false);
+    });
+
+    it('ends innings mid-over on the 10th wicket', () => {
+      const result = applyDelivery(
+        { runs: 33, wickets: 9, legalBalls: 14 },
+        { runs: 0, isWicket: true, wicketType: 'bowled' },
+        5,
+        1,
+        null,
+      );
+
+      expect(result.isWicket).toBe(true);
+      expect(result.wicketType).toBe('bowled');
+      expect(result.nextState.wickets).toBe(10);
+      expect(result.isInningsOver).toBe(true);
+      expect(result.isOverComplete).toBe(true);
+    });
+
+    it('ends innings 2 mid-over when target is chased down', () => {
+      const result = applyDelivery(
+        { runs: 48, wickets: 3, legalBalls: 21 },
+        { runs: 4 },
+        5,
+        2,
+        52,
+      );
+
+      expect(result.nextState.runs).toBe(52);
+      expect(result.isInningsOver).toBe(true);
+      expect(result.isOverComplete).toBe(true);
+    });
+  });
+
+  describe('buildScorecard', () => {
+    it('sets target to null in innings 1 and assigns teamA as batting team', () => {
+      const scorecard = buildScorecard({
+        teamA: 'IND',
+        teamB: 'AUS',
+        innings: 1,
+        state: { runs: 28, wickets: 1, legalBalls: 14 },
+        target: 99,
+      });
+
+      expect(scorecard).toEqual({
+        battingTeam: 'IND',
+        bowlingTeam: 'AUS',
+        runs: 28,
+        wickets: 1,
+        legalBalls: 14,
+        overs: '2.2',
+        runRate: 12,
+        target: null,
+      });
+    });
+
+    it('includes target in innings 2 and swaps batting/bowling teams', () => {
+      const scorecard = buildScorecard({
+        teamA: 'IND',
+        teamB: 'AUS',
+        innings: 2,
+        state: { runs: 18, wickets: 0, legalBalls: 6 },
+        target: 55,
+      });
+
+      expect(scorecard.battingTeam).toBe('AUS');
+      expect(scorecard.bowlingTeam).toBe('IND');
+      expect(scorecard.target).toBe(55);
+      expect(scorecard.overs).toBe('1.0');
+      expect(scorecard.runRate).toBe(18);
+    });
+  });
+
+  describe('buildCommentaryTemplate', () => {
+    it('produces distinct deterministic descriptions for key outcomes', () => {
+      const common = { batter: 'V. Kohli', bowler: 'M. Starc' };
+
+      expect(
+        buildCommentaryTemplate({ ...common, runs: 0, extraRuns: 0, extraType: null, isWicket: true, wicketType: 'bowled' }),
+      ).toContain('WICKET');
+      expect(
+        buildCommentaryTemplate({ ...common, runs: 0, extraRuns: 1, extraType: 'wide', isWicket: false, wicketType: null }),
+      ).toContain('Wide');
+      expect(
+        buildCommentaryTemplate({ ...common, runs: 4, extraRuns: 1, extraType: 'noball', isWicket: false, wicketType: null }),
+      ).toContain('No ball');
+      expect(
+        buildCommentaryTemplate({ ...common, runs: 6, extraRuns: 0, extraType: null, isWicket: false, wicketType: null }),
+      ).toContain('SIX');
+      expect(
+        buildCommentaryTemplate({ ...common, runs: 4, extraRuns: 0, extraType: null, isWicket: false, wicketType: null }),
+      ).toContain('FOUR');
+      expect(
+        buildCommentaryTemplate({ ...common, runs: 0, extraRuns: 0, extraType: null, isWicket: false, wicketType: null }),
+      ).toContain('Dot ball');
+    });
+  });
+});
+
+describe('predictions engine', () => {
+  describe('isPredictionBucket', () => {
+    it('accepts only valid bucket enum strings', () => {
+      expect(isPredictionBucket('0-5')).toBe(true);
+      expect(isPredictionBucket('6-10')).toBe(true);
+      expect(isPredictionBucket('11+')).toBe(true);
+      expect(isPredictionBucket('0-6')).toBe(false);
+      expect(isPredictionBucket('12+')).toBe(false);
+      expect(isPredictionBucket('')).toBe(false);
+      expect(isPredictionBucket(5)).toBe(false);
+    });
+  });
+
+  describe('classifyRunBucket', () => {
+    it('classifies exact boundary run totals into the right bucket', () => {
+      expect(classifyRunBucket(0)).toBe('0-5');
+      expect(classifyRunBucket(5)).toBe('0-5');
+      expect(classifyRunBucket(6)).toBe('6-10');
+      expect(classifyRunBucket(10)).toBe('6-10');
+      expect(classifyRunBucket(11)).toBe('11+');
+      expect(classifyRunBucket(24)).toBe('11+');
+    });
+  });
+
+  describe('calculatePredictionPoints', () => {
+    it('awards 10 points for an exact match', () => {
+      expect(calculatePredictionPoints('0-5', '0-5')).toBe(10);
+      expect(calculatePredictionPoints('6-10', '6-10')).toBe(10);
+      expect(calculatePredictionPoints('11+', '11+')).toBe(10);
+    });
+
+    it('awards 3 points for an adjacent bucket', () => {
+      expect(calculatePredictionPoints('0-5', '6-10')).toBe(3);
+      expect(calculatePredictionPoints('6-10', '0-5')).toBe(3);
+      expect(calculatePredictionPoints('6-10', '11+')).toBe(3);
+      expect(calculatePredictionPoints('11+', '6-10')).toBe(3);
+    });
+
+    it('awards 0 points for opposite buckets', () => {
+      expect(calculatePredictionPoints('0-5', '11+')).toBe(0);
+      expect(calculatePredictionPoints('11+', '0-5')).toBe(0);
+    });
+  });
+});
