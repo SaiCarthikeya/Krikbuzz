@@ -10,6 +10,7 @@ import {
   ASK_MIC_CHECK_REPLY,
   ASK_OUT_OF_SCOPE,
   ASK_REFUSAL,
+  buildSnapshotFromRows,
   type MatchStatsSnapshot,
 } from '../src/ai/ask.js';
 import {
@@ -437,6 +438,199 @@ describe('ask the match response scoping', () => {
     expect(answerFromSnapshotFallback(sampleSnapshot, 'What is the capital of France?')).toBe(
       ASK_OUT_OF_SCOPE,
     );
+  });
+
+  it('answers teams, squads, live state, dismissals, last ball, and unbatted squad lookups from built snapshot', () => {
+    const built = buildSnapshotFromRows(
+      {
+        id: 'demo',
+        title: 'India vs Australia (Live Demo)',
+        team_a: 'IND',
+        team_b: 'AUS',
+        status: 'live',
+        overs_per_innings: 5,
+        cycle_id: 1,
+        current_innings: 1,
+        current_over: 1,
+        last_seq: 3,
+        target: null,
+      },
+      [
+        {
+          seq: 1,
+          match_id: 'demo',
+          cycle_id: 1,
+          innings: 1,
+          over_num: 1,
+          ball_in_over: 1,
+          is_legal: true,
+          batter: 'R. Sharma',
+          bowler: 'M. Starc',
+          runs: 4,
+          extra_runs: 0,
+          extra_type: null,
+          is_wicket: false,
+          wicket_type: null,
+          commentary: 'FOUR!',
+          score_runs: 4,
+          score_wickets: 0,
+          score_overs: '0.1',
+          score_run_rate: 24,
+          created_at: new Date(),
+        },
+        {
+          seq: 2,
+          match_id: 'demo',
+          cycle_id: 1,
+          innings: 1,
+          over_num: 1,
+          ball_in_over: 2,
+          is_legal: true,
+          batter: 'R. Sharma',
+          bowler: 'M. Starc',
+          runs: 0,
+          extra_runs: 0,
+          extra_type: null,
+          is_wicket: true,
+          wicket_type: 'bowled',
+          commentary: 'WICKET!',
+          score_runs: 4,
+          score_wickets: 1,
+          score_overs: '0.2',
+          score_run_rate: 12,
+          created_at: new Date(),
+        },
+        {
+          seq: 3,
+          match_id: 'demo',
+          cycle_id: 1,
+          innings: 1,
+          over_num: 1,
+          ball_in_over: 3,
+          is_legal: true,
+          batter: 'V. Kohli',
+          bowler: 'M. Starc',
+          runs: 6,
+          extra_runs: 0,
+          extra_type: null,
+          is_wicket: false,
+          wicket_type: null,
+          commentary: 'SIX!',
+          score_runs: 10,
+          score_wickets: 1,
+          score_overs: '0.3',
+          score_run_rate: 20,
+          created_at: new Date(),
+        },
+      ],
+    );
+
+    const teamsAnswer = answerFromSnapshotFallback(built, 'Which teams are playing?');
+    expect(teamsAnswer).toContain('India (IND)');
+    expect(teamsAnswer).toContain('Australia (AUS)');
+    expect(teamsAnswer).toContain('10/1');
+
+    const whoArePlaying = answerFromSnapshotFallback(built, 'who are playing');
+    expect(whoArePlaying).toContain('India (IND)');
+    expect(whoArePlaying).toContain('Australia (AUS)');
+
+    const teamMembers = answerFromSnapshotFallback(built, 'who are the team members');
+    expect(teamMembers).toContain('V. Kohli');
+    expect(teamMembers).toContain('M. Starc');
+
+    const whoInTeam = answerFromSnapshotFallback(built, 'who is in india');
+    expect(whoInTeam).toContain('India (IND) squad:');
+    expect(whoInTeam).toContain('J. Bumrah');
+    expect(whoInTeam).not.toContain('T. Head');
+
+    const allPlayers = answerFromSnapshotFallback(built, 'Who are the players?');
+    expect(allPlayers).toContain('V. Kohli');
+    expect(allPlayers).toContain('M. Starc');
+    expect(allPlayers).toContain('J. Bumrah');
+
+    const ausPlayers = answerFromSnapshotFallback(built, 'Who is in the Australia squad?');
+    expect(ausPlayers).toContain('Australia (AUS) squad:');
+    expect(ausPlayers).toContain('T. Head');
+    expect(ausPlayers).not.toContain('V. Kohli');
+
+    const battingNow = answerFromSnapshotFallback(built, 'Who is batting right now?');
+    expect(battingNow).toContain('India (IND)');
+    expect(battingNow).toContain('V. Kohli');
+
+    const gotOut = answerFromSnapshotFallback(built, 'Who got out?');
+    expect(gotOut).toContain('R. Sharma');
+    expect(gotOut).toContain('bowled');
+    expect(gotOut).toContain('M. Starc');
+
+    const lastBall = answerFromSnapshotFallback(built, 'What happened on the last ball?');
+    expect(lastBall).toContain('V. Kohli');
+    expect(lastBall).toContain('SIX');
+
+    const oversLeft = answerFromSnapshotFallback(built, 'How many overs left?');
+    expect(oversLeft).toContain('4.3 overs');
+    expect(oversLeft).toContain('27 legal balls');
+
+    const unbattedPlayer = answerFromSnapshotFallback(built, 'Is Bumrah playing?');
+    expect(unbattedPlayer).toContain('J. Bumrah');
+    expect(unbattedPlayer).toContain('has not batted or bowled yet');
+
+    const battersList = answerFromSnapshotFallback(built, 'Who are the batters?');
+    expect(battersList).toContain('R. Sharma');
+    expect(battersList).toContain('V. Kohli');
+
+    const unavailablePlayerAge = answerFromSnapshotFallback(built, "What is Kohli's age?");
+    expect(unavailablePlayerAge).toBe(ASK_REFUSAL);
+
+    const unavailableCaptain = answerFromSnapshotFallback(built, 'Who is the captain?');
+    expect(unavailableCaptain).toBe(ASK_REFUSAL);
+
+    const wordBoundary = answerFromSnapshotFallback(built, 'Move ahead quickly');
+    expect(wordBoundary).toBe(ASK_OUT_OF_SCOPE);
+
+    // Dynamic entity resolution: works on arbitrary teams/players with zero hardcoding
+    const customMatch = buildSnapshotFromRows(
+      {
+        id: 'eng-nz',
+        title: 'England vs New Zealand',
+        team_a: 'ENG',
+        team_b: 'NZ',
+        status: 'live',
+        overs_per_innings: 5,
+        cycle_id: 1,
+        current_innings: 1,
+        current_over: 1,
+        last_seq: 1,
+        target: null,
+      },
+      [
+        {
+          seq: 1,
+          match_id: 'eng-nz',
+          cycle_id: 1,
+          innings: 1,
+          over_num: 1,
+          ball_in_over: 1,
+          is_legal: true,
+          batter: 'J. Buttler',
+          bowler: 'T. Boult',
+          runs: 4,
+          extra_runs: 0,
+          extra_type: null,
+          is_wicket: false,
+          wicket_type: null,
+          commentary: 'FOUR!',
+          score_runs: 4,
+          score_wickets: 0,
+          score_overs: '0.1',
+          score_run_rate: 24,
+          created_at: new Date(),
+        },
+      ],
+    );
+    expect(answerFromSnapshotFallback(customMatch, 'sides playing?')).toContain('ENG vs NZ');
+    expect(answerFromSnapshotFallback(customMatch, 'list ENG members')).toContain('J. Buttler');
+    expect(answerFromSnapshotFallback(customMatch, 'tell me about Boult')).toContain('T. Boult (NZ)');
+    expect(answerFromSnapshotFallback(customMatch, 'how is Buttler?')).toContain('4*');
   });
 });
 

@@ -17,39 +17,16 @@ import {
   applyDelivery,
   buildCommentaryTemplate,
   buildScorecard,
+  deriveCreaseState,
+  getBowlingOrder,
+  getSquad,
+  TEAM_SQUADS,
   type DeliveryInput,
   type InningsState,
 } from './cricket.js';
 import { getLeaderboard, scoreOverPredictions } from './predictions.js';
 
-export const TEAM_SQUADS: Record<string, readonly string[]> = {
-  IND: [
-    'R. Sharma',
-    'Y. Jaiswal',
-    'V. Kohli',
-    'S. Yadav',
-    'R. Pant',
-    'H. Pandya',
-    'R. Jadeja',
-    'A. Patel',
-    'J. Bumrah',
-    'M. Siraj',
-    'A. Singh',
-  ],
-  AUS: [
-    'T. Head',
-    'M. Marsh',
-    'S. Smith',
-    'G. Maxwell',
-    'M. Stoinis',
-    'T. David',
-    'M. Wade',
-    'P. Cummins',
-    'M. Starc',
-    'A. Zampa',
-    'J. Hazlewood',
-  ],
-};
+export { TEAM_SQUADS };
 
 const WICKET_TYPES = ['caught', 'bowled', 'lbw', 'run out', 'stumped'] as const;
 
@@ -118,51 +95,6 @@ export function mapBallRow(row: BallRow): Ball {
         ? row.created_at.toISOString()
         : new Date(row.created_at).toISOString(),
   };
-}
-
-function getSquad(teamCode: string): readonly string[] {
-  return TEAM_SQUADS[teamCode] ?? TEAM_SQUADS.IND;
-}
-
-function getBowlingOrder(teamCode: string): readonly string[] {
-  const squad = getSquad(teamCode);
-  return squad.slice(6);
-}
-
-interface CreaseState {
-  strikerIdx: number;
-  nonStrikerIdx: number;
-  nextBatterIdx: number;
-}
-
-function deriveCreaseState(history: Pick<BallRow, 'is_wicket' | 'runs' | 'is_legal' | 'extra_type'>[]): CreaseState {
-  let strikerIdx = 0;
-  let nonStrikerIdx = 1;
-  let nextBatterIdx = 2;
-
-  for (let i = 0; i < history.length; i += 1) {
-    const ball = history[i];
-    if (ball.is_wicket) {
-      strikerIdx = Math.min(nextBatterIdx, 10);
-      nextBatterIdx += 1;
-    } else if (ball.runs % 2 === 1 && ball.extra_type !== 'wide') {
-      const tmp = strikerIdx;
-      strikerIdx = nonStrikerIdx;
-      nonStrikerIdx = tmp;
-    }
-
-    if (ball.is_legal) {
-      // Rotate strike after every 6th legal ball
-      const legalCount = history.slice(0, i + 1).filter((b) => b.is_legal).length;
-      if (legalCount % 6 === 0) {
-        const tmp = strikerIdx;
-        strikerIdx = nonStrikerIdx;
-        nonStrikerIdx = tmp;
-      }
-    }
-  }
-
-  return { strikerIdx, nonStrikerIdx, nextBatterIdx };
 }
 
 /**

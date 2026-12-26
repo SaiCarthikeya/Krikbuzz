@@ -875,6 +875,26 @@ describe('Full API Contract Tests (all 10 required endpoints)', () => {
     expect(weatherData.answer).toBe(ASK_REFUSAL);
     expect(weatherData.answer.toLowerCase()).toContain('cannot answer');
 
+    const teamsRes = await fetch(`${baseUrl}/api/matches/demo/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'Which teams are playing?' }),
+    });
+    expect(teamsRes.status).toBe(200);
+    const teamsData = (await teamsRes.json()) as AskResponse;
+    expect(teamsData.answer).toContain('India (IND)');
+    expect(teamsData.answer).toContain('Australia (AUS)');
+
+    const playersRes = await fetch(`${baseUrl}/api/matches/demo/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'Who are the players?' }),
+    });
+    expect(playersRes.status).toBe(200);
+    const playersData = (await playersRes.json()) as AskResponse;
+    expect(playersData.answer).toContain('V. Kohli');
+    expect(playersData.answer).toContain('M. Starc');
+
     const emptyRes = await fetch(`${baseUrl}/api/matches/demo/ask`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

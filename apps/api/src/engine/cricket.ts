@@ -1,5 +1,95 @@
 import type { BallScoreAfter, ExtraType, Scorecard } from '@krikbuzz/shared';
 
+export const TEAM_SQUADS: Record<string, readonly string[]> = {
+  IND: [
+    'R. Sharma',
+    'Y. Jaiswal',
+    'V. Kohli',
+    'S. Yadav',
+    'R. Pant',
+    'H. Pandya',
+    'R. Jadeja',
+    'A. Patel',
+    'J. Bumrah',
+    'M. Siraj',
+    'A. Singh',
+  ],
+  AUS: [
+    'T. Head',
+    'M. Marsh',
+    'S. Smith',
+    'G. Maxwell',
+    'M. Stoinis',
+    'T. David',
+    'M. Wade',
+    'P. Cummins',
+    'M. Starc',
+    'A. Zampa',
+    'J. Hazlewood',
+  ],
+};
+
+export const TEAM_NAMES: Record<string, string> = {
+  IND: 'India',
+  AUS: 'Australia',
+};
+
+export function getTeamName(teamCode: string): string {
+  return TEAM_NAMES[teamCode.toUpperCase()] ?? teamCode;
+}
+
+export function getSquad(teamCode: string): readonly string[] {
+  return TEAM_SQUADS[teamCode] ?? TEAM_SQUADS.IND;
+}
+
+export function getBowlingOrder(teamCode: string): readonly string[] {
+  const squad = getSquad(teamCode);
+  return squad.slice(6);
+}
+
+export interface CreaseState {
+  strikerIdx: number;
+  nonStrikerIdx: number;
+  nextBatterIdx: number;
+}
+
+export function deriveCreaseState(
+  history: Array<{
+    is_wicket: boolean;
+    runs: number;
+    is_legal: boolean;
+    extra_type: ExtraType | null;
+  }>,
+): CreaseState {
+  let strikerIdx = 0;
+  let nonStrikerIdx = 1;
+  let nextBatterIdx = 2;
+  let legalCount = 0;
+
+  for (const ball of history) {
+    if (ball.is_wicket) {
+      strikerIdx = Math.min(nextBatterIdx, 10);
+      nextBatterIdx += 1;
+    } else if (ball.runs % 2 === 1 && ball.extra_type !== 'wide') {
+      const tmp = strikerIdx;
+      strikerIdx = nonStrikerIdx;
+      nonStrikerIdx = tmp;
+    }
+
+    if (ball.is_legal) {
+      legalCount += 1;
+      // Rotate strike after every 6th legal ball
+      if (legalCount % 6 === 0) {
+        const tmp = strikerIdx;
+        strikerIdx = nonStrikerIdx;
+        nonStrikerIdx = tmp;
+      }
+    }
+  }
+
+  return { strikerIdx, nonStrikerIdx, nextBatterIdx };
+}
+
 export interface InningsState {
   runs: number;
   wickets: number;

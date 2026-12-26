@@ -278,7 +278,7 @@ export function AskTab({ matchId, token }: AskTabProps) {
             <Search className="h-4 w-4 text-primary" />
             Match Q&A
           </CardTitle>
-          <CardDescription>Live numbers straight from the scorecard</CardDescription>
+          <CardDescription>Teams, players, and live stats from this match</CardDescription>
         </div>
 
         {ttsSupported && (
@@ -332,7 +332,7 @@ export function AskTab({ matchId, token }: AskTabProps) {
             placeholder={
               listening
                 ? 'Listening...'
-                : 'Ask about scorers, wickets, extras...'
+                : 'Ask about teams, players, score, wickets...'
             }
             className={cn(
               'min-w-0 flex-1',
@@ -426,7 +426,7 @@ export function AskTab({ matchId, token }: AskTabProps) {
 
           {!latest && !loading && (
             <div className="rounded-xl border border-dashed border-border bg-muted/30 p-5 text-center text-xs text-muted-foreground">
-              Ask anything about this match — runs, wickets, overs, or players.
+              Ask anything about this match — teams, players, runs, wickets, or overs.
             </div>
           )}
         </div>

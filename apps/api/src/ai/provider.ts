@@ -25,8 +25,9 @@ const DEFAULT_TIMEOUT_MS = 4000;
 
 interface GeminiResponse {
   candidates?: Array<{
+    finishReason?: string;
     content?: {
-      parts?: Array<{ text?: string }>;
+      parts?: Array<{ text?: string; thought?: boolean }>;
     };
   }>;
 }
@@ -86,17 +87,33 @@ async function callGemini(
   );
 
   if (res.status === 429 || res.status >= 500 || !res.ok) {
-    console.warn(`[ai] Gemini returned HTTP ${res.status}`);
+    let detail = '';
+    try {
+      const raw = (await res.text()).replace(/\s+/g, ' ').trim();
+      detail = raw ? `: ${raw.slice(0, 200)}` : '';
+    } catch {
+      // Ignore body read failures
+    }
+    console.warn(`[ai] Gemini returned HTTP ${res.status}${detail}`);
     return null;
   }
 
   const data = (await res.json()) as GeminiResponse;
-  const text = data.candidates?.[0]?.content?.parts
-    ?.map((part) => part.text ?? '')
+  const candidate = data.candidates?.[0];
+  const text = candidate?.content?.parts
+    ?.filter((part) => !part.thought)
+    .map((part) => part.text ?? '')
     .join('')
     .trim();
 
-  return text && text.length > 0 ? text : null;
+  if (!text) {
+    console.warn(
+      `[ai] Gemini returned empty text (finishReason=${candidate?.finishReason ?? 'none'})`,
+    );
+    return null;
+  }
+
+  return text;
 }
 
 async function callGroq(
