@@ -13,6 +13,14 @@ Real-time cricket match centre with live ball-by-ball WebSocket streaming, recon
 
 ---
 
+## Screenshots
+
+| Light Mode — Live Feed, G2 Innings Recap & Match Q&A | Dark Mode — Predictions, Standings, Chart & Mini Scorecard |
+| :---: | :---: |
+| ![Krikbuzz Live light mode showing live scoreboard, G2 innings recap, ball-by-ball feed, and grounded Match Q&A](docs/screenshots/live-match-light.png) | ![Krikbuzz Live dark mode showing scoreboard, runs-per-over chart, mini scorecard, over prediction buckets, and leaderboard](docs/screenshots/live-match-dark.png) |
+
+---
+
 ## Architecture
 
 ```mermaid
@@ -42,10 +50,12 @@ flowchart LR
 - **Realtime:** Native `ws` library at `/ws?matchId=<id>&since=<seq>` backed by `EventBus` (`InMemoryBus` locally, `RedisBus` when `REDIS_URL` is set).
 - **Database:** Raw `pg` (node-postgres) with parameterized SQL and plain SQL migrations (`apps/api/src/db/migrations/001_init.sql`). No ORM.
 - **Auth:** `bcryptjs` + HS256 JWT (`jsonwebtoken`).
-- **AI Pipeline:** Gemini / Groq provider with deterministic template fallbacks; LLM commentary runs **off the hot path** and only fires for `demo` simulator ticks when at least 1 WS client is connected (or on admin `/simulate`).
-- **Bonus Features:**
+- **AI Pipeline:** Gemini / Groq provider with deterministic template fallbacks; LLM commentary runs **off the hot path** and only fires for `demo` simulator ticks when at least 1 WS client is connected (or on admin `/simulate`). G2 innings summaries are pinned to the exact `cycleId`, numerically grounded against LLM hallucinations, persisted in Postgres (`innings_summaries`), and served via `GET /api/matches/:id/summaries`.
+- **Bonus & Demo Features:**
   - **Voice Ask:** Mic input via browser `SpeechRecognition` / `webkitSpeechRecognition` (hidden gracefully if unsupported) + speaker toggle (`window.speechSynthesis`).
-  - **PWA Offline Scorecard:** `vite-plugin-pwa` (`registerType: 'autoUpdate'`, standalone manifest, asset precaching) + `localStorage` snapshot under `krikbuzz_offline_cache_demo` (scorecard, latest 30 balls, leaderboard) with instant paint and an offline banner when disconnected.
+  - **PWA Offline Scorecard:** `vite-plugin-pwa` (`registerType: 'autoUpdate'`, standalone manifest, asset precaching) + `localStorage` snapshot under `krikbuzz_offline_cache_demo` (scorecard, latest 30 balls, leaderboard, and innings recaps) with instant paint and an offline banner when disconnected.
+  - **Browser Wicket Alerts:** Header bell opt-in powered by the Web `Notification` API (via SW `showNotification()` when active), deduplicated by `seq` and guarded against reconnect replay spam.
+  - **Admin Scenario Popover:** Split `Simulate Ball` control for admins to trigger `Dot`, `1`, `2`, `4`, `6`, `Wicket`, `Wide`, `No Ball`, or random deliveries on demand.
 
 ---
 
