@@ -1294,6 +1294,18 @@ export function answerFromSnapshotFallback(
   return isMatchRelated(ctx) ? ASK_REFUSAL : ASK_OUT_OF_SCOPE;
 }
 
+const ASK_CACHE_TTL_MS = 30_000;
+const ASK_CACHE_MAX_ENTRIES = 50;
+const askResponseCache = new Map<string, { answer: string; expiresAt: number }>();
+
+function buildAskCacheKey(snapshot: MatchStatsSnapshot, question: string): string {
+  const inn =
+    snapshot.innings.find((i) => i.innings === snapshot.match.currentInnings) ??
+    snapshot.innings[snapshot.innings.length - 1];
+  const { normalized } = tokenizeQuestion(question);
+  return `${snapshot.match.id}:${snapshot.match.cycleId}:${snapshot.match.status}:${snapshot.match.currentInnings}:${inn?.runs ?? 0}/${inn?.wickets ?? 0}@${inn?.overs ?? '0.0'}:${normalized}`;
+}
+
 export async function askTheMatch(
   pool: DbPool,
   aiProvider: AiProvider,
@@ -1308,6 +1320,12 @@ export async function askTheMatch(
     return conversational;
   }
 
+  const cacheKey = buildAskCacheKey(snapshot, question);
+  const cached = askResponseCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.answer;
+  }
+
   try {
     const llmAnswer = await aiProvider.generate({
       systemPrompt: ASK_SYSTEM_PROMPT,
@@ -1317,7 +1335,16 @@ export async function askTheMatch(
       maxTokens: 450,
     });
     if (llmAnswer && llmAnswer.trim().length > 0) {
-      return llmAnswer.trim();
+      const trimmed = llmAnswer.trim();
+      if (askResponseCache.size >= ASK_CACHE_MAX_ENTRIES) {
+        const oldestKey = askResponseCache.keys().next().value;
+        if (oldestKey !== undefined) askResponseCache.delete(oldestKey);
+      }
+      askResponseCache.set(cacheKey, {
+        answer: trimmed,
+        expiresAt: Date.now() + ASK_CACHE_TTL_MS,
+      });
+      return trimmed;
     }
     console.warn(`[ai:ask] LLM returned no text for "${matchId}"; using dynamic snapshot fallback`);
   } catch (err) {

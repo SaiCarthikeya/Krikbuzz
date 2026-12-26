@@ -7,6 +7,17 @@ import type { AiProvider } from './provider.js';
 const COMMENTARY_SYSTEM_PROMPT =
   'Write exactly one punchy, broadcast-style cricket commentary sentence (max 22 words) using ONLY the provided delivery JSON. Do not invent fielders, shot locations not implied, or historical stats.';
 
+const COMMENTARY_LLM_COOLDOWN_MS = 15_000;
+const lastCommentaryLlmCallAt = new Map<string, number>();
+
+export function isHighlightDelivery(ball: Pick<Ball, 'isWicket' | 'runs'>): boolean {
+  return ball.isWicket || ball.runs >= 4;
+}
+
+export function resetCommentaryThrottle(): void {
+  lastCommentaryLlmCallAt.clear();
+}
+
 export interface CommentaryJobParams {
   pool: DbPool;
   eventBus: EventBus;
@@ -38,9 +49,17 @@ export async function generateAndPublishCommentary(
   });
 
   const hasViewers = getSubscriberCount(ball.matchId) > 0;
+  const now = Date.now();
+  const lastCallAt = lastCommentaryLlmCallAt.get(ball.matchId) ?? 0;
+  const withinCooldown = now - lastCallAt < COMMENTARY_LLM_COOLDOWN_MS;
+  const shouldCallLlm =
+    forceLlm || (hasViewers && isHighlightDelivery(ball) && !withinCooldown);
   let commentary = fallback;
 
-  if (hasViewers || forceLlm) {
+  if (shouldCallLlm) {
+    if (!forceLlm) {
+      lastCommentaryLlmCallAt.set(ball.matchId, now);
+    }
     const deliveryPayload = {
       batter: ball.batter,
       bowler: ball.bowler,

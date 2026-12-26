@@ -22,6 +22,36 @@ export interface AiProviderConfig {
 }
 
 const DEFAULT_TIMEOUT_MS = 4000;
+const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000;
+const MIN_RATE_LIMIT_COOLDOWN_MS = 15_000;
+const MAX_RATE_LIMIT_COOLDOWN_MS = 120_000;
+
+interface ProviderCallResult {
+  text: string | null;
+  retryAfterMs?: number;
+}
+
+function parseRetryAfterMs(headerValue: string | null): number {
+  if (!headerValue) return DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+  const seconds = Number.parseFloat(headerValue.trim());
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.min(
+      MAX_RATE_LIMIT_COOLDOWN_MS,
+      Math.max(MIN_RATE_LIMIT_COOLDOWN_MS, Math.round(seconds * 1000)),
+    );
+  }
+  const dateMs = Date.parse(headerValue);
+  if (Number.isFinite(dateMs)) {
+    const delta = dateMs - Date.now();
+    if (delta > 0) {
+      return Math.min(
+        MAX_RATE_LIMIT_COOLDOWN_MS,
+        Math.max(MIN_RATE_LIMIT_COOLDOWN_MS, delta),
+      );
+    }
+  }
+  return DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+}
 
 interface GeminiResponse {
   candidates?: Array<{
@@ -62,7 +92,7 @@ async function callGemini(
   model: string,
   options: AiGenerateOptions,
   timeoutMs: number,
-): Promise<string | null> {
+): Promise<ProviderCallResult> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const generationConfig: Record<string, unknown> = {
     temperature: options.temperature ?? 0.3,
@@ -94,8 +124,12 @@ async function callGemini(
     } catch {
       // Ignore body read failures
     }
-    console.warn(`[ai] Gemini returned HTTP ${res.status}${detail}`);
-    return null;
+    const retryAfterMs =
+      res.status === 429 ? parseRetryAfterMs(res.headers.get('retry-after')) : undefined;
+    console.warn(
+      `[ai] Gemini returned HTTP ${res.status}${retryAfterMs ? ` (cooling down ${Math.round(retryAfterMs / 1000)}s)` : ''}${detail}`,
+    );
+    return { text: null, retryAfterMs };
   }
 
   const data = (await res.json()) as GeminiResponse;
@@ -110,10 +144,10 @@ async function callGemini(
     console.warn(
       `[ai] Gemini returned empty text (finishReason=${candidate?.finishReason ?? 'none'})`,
     );
-    return null;
+    return { text: null };
   }
 
-  return text;
+  return { text };
 }
 
 async function callGroq(
@@ -121,7 +155,7 @@ async function callGroq(
   model: string,
   options: AiGenerateOptions,
   timeoutMs: number,
-): Promise<string | null> {
+): Promise<ProviderCallResult> {
   const body: Record<string, unknown> = {
     model,
     messages: [
@@ -149,34 +183,48 @@ async function callGroq(
   );
 
   if (res.status === 429 || res.status >= 500 || !res.ok) {
-    console.warn(`[ai] Groq returned HTTP ${res.status}`);
-    return null;
+    const retryAfterMs =
+      res.status === 429 ? parseRetryAfterMs(res.headers.get('retry-after')) : undefined;
+    console.warn(
+      `[ai] Groq returned HTTP ${res.status}${retryAfterMs ? ` (cooling down ${Math.round(retryAfterMs / 1000)}s)` : ''}`,
+    );
+    return { text: null, retryAfterMs };
   }
 
   const data = (await res.json()) as GroqResponse;
   const text = data.choices?.[0]?.message?.content?.trim();
-  return text && text.length > 0 ? text : null;
+  return { text: text && text.length > 0 ? text : null };
 }
 
 export function createAiProvider(config: AiProviderConfig): AiProvider {
   const ordered: AiProviderName[] =
     config.aiPrimaryProvider === 'groq' ? ['groq', 'gemini'] : ['gemini', 'groq'];
+  const cooldownUntil = new Map<AiProviderName, number>();
 
   return {
     async generate(options: AiGenerateOptions): Promise<string | null> {
       const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+      const now = Date.now();
 
       for (const provider of ordered) {
+        const until = cooldownUntil.get(provider) ?? 0;
+        if (now < until) {
+          continue;
+        }
+
         if (provider === 'gemini') {
           if (!config.geminiApiKey) continue;
           try {
-            const text = await callGemini(
+            const result = await callGemini(
               config.geminiApiKey,
               config.geminiModel,
               options,
               timeoutMs,
             );
-            if (text !== null) return text;
+            if (result.retryAfterMs) {
+              cooldownUntil.set('gemini', Date.now() + result.retryAfterMs);
+            }
+            if (result.text !== null) return result.text;
           } catch (err) {
             const reason = err instanceof Error ? err.message : String(err);
             console.warn(`[ai] Gemini request failed (${reason}); failing over if available`);
@@ -184,13 +232,16 @@ export function createAiProvider(config: AiProviderConfig): AiProvider {
         } else {
           if (!config.groqApiKey) continue;
           try {
-            const text = await callGroq(
+            const result = await callGroq(
               config.groqApiKey,
               config.groqModel,
               options,
               timeoutMs,
             );
-            if (text !== null) return text;
+            if (result.retryAfterMs) {
+              cooldownUntil.set('groq', Date.now() + result.retryAfterMs);
+            }
+            if (result.text !== null) return result.text;
           } catch (err) {
             const reason = err instanceof Error ? err.message : String(err);
             console.warn(`[ai] Groq request failed (${reason}); failing over if available`);

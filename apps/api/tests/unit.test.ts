@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import {
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import {
   calculatePredictionPoints,
   classifyRunBucket,
@@ -13,6 +18,14 @@ import {
   buildSnapshotFromRows,
   type MatchStatsSnapshot,
 } from '../src/ai/ask.js';
+import {
+  generateAndPublishCommentary,
+  isHighlightDelivery,
+  resetCommentaryThrottle,
+} from '../src/ai/commentary.js';
+import { createAiProvider } from '../src/ai/provider.js';
+import { InMemoryBus } from '../src/bus/inMemoryBus.js';
+import type { DbPool } from '../src/db/pool.js';
 import {
   buildDeterministicSummary,
   buildFocusedInningsPayload,
@@ -784,5 +797,120 @@ describe('G2 innings summary precision and grounding', () => {
       summary: 'IND reached 28/1 in 2.0 overs.',
     };
     expect(isSummaryGrounded(wrongScore, payload)).toBe(false);
+  });
+});
+
+describe('AI quota protection', () => {
+  it('enters cooldown on HTTP 429 and skips duplicate requests until cooldown expires', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response('{"error":"quota exceeded"}', {
+          status: 429,
+          headers: { 'retry-after': '30' },
+        }),
+      );
+
+    try {
+      const provider = createAiProvider({
+        aiPrimaryProvider: 'gemini',
+        geminiApiKey: 'test-key',
+        geminiModel: 'gemini-3.5-flash-lite',
+        groqApiKey: '',
+        groqModel: '',
+      });
+
+      expect(await provider.generate({ systemPrompt: 's', userPrompt: 'u1' })).toBeNull();
+      expect(await provider.generate({ systemPrompt: 's', userPrompt: 'u2' })).toBeNull();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('throttles ball commentary to highlight deliveries and 15s cooldown unless forceLlm is set', async () => {
+    resetCommentaryThrottle();
+    expect(isHighlightDelivery({ runs: 0, isWicket: false })).toBe(false);
+    expect(isHighlightDelivery({ runs: 1, isWicket: false })).toBe(false);
+    expect(isHighlightDelivery({ runs: 4, isWicket: false })).toBe(true);
+    expect(isHighlightDelivery({ runs: 6, isWicket: false })).toBe(true);
+    expect(isHighlightDelivery({ runs: 0, isWicket: true })).toBe(true);
+
+    let llmCalls = 0;
+    const spyAi = {
+      async generate() {
+        llmCalls += 1;
+        return 'Huge shot!';
+      },
+    };
+    const fakePool = {
+      query: async () => ({ rows: [], rowCount: 1 }),
+    } as unknown as DbPool;
+    const bus = new InMemoryBus();
+    const baseBall = {
+      seq: 1,
+      matchId: 'throttle-test',
+      cycleId: 1,
+      innings: 1 as const,
+      over: 1,
+      ballInOver: 1,
+      isLegal: true,
+      batter: 'V. Kohli',
+      bowler: 'M. Starc',
+      runs: 0,
+      extraRuns: 0,
+      extraType: null,
+      isWicket: false,
+      wicketType: null,
+      commentary: '',
+      scoreAfter: { runs: 0, wickets: 0, overs: '0.1', runRate: 0 },
+      createdAt: new Date().toISOString(),
+    };
+
+    // Routine dot ball with viewer -> 0 LLM calls
+    await generateAndPublishCommentary({
+      pool: fakePool,
+      eventBus: bus,
+      aiProvider: spyAi,
+      getSubscriberCount: () => 2,
+      ball: baseBall,
+      forceLlm: false,
+    });
+    expect(llmCalls).toBe(0);
+
+    // First highlight with viewer -> 1 LLM call
+    await generateAndPublishCommentary({
+      pool: fakePool,
+      eventBus: bus,
+      aiProvider: spyAi,
+      getSubscriberCount: () => 2,
+      ball: { ...baseBall, seq: 2, runs: 4 },
+      forceLlm: false,
+    });
+    expect(llmCalls).toBe(1);
+
+    // Immediate second highlight within 15s -> throttled (0 extra LLM calls)
+    await generateAndPublishCommentary({
+      pool: fakePool,
+      eventBus: bus,
+      aiProvider: spyAi,
+      getSubscriberCount: () => 2,
+      ball: { ...baseBall, seq: 3, runs: 6 },
+      forceLlm: false,
+    });
+    expect(llmCalls).toBe(1);
+
+    // Explicit admin simulate (forceLlm: true) bypasses highlight/throttle guard
+    await generateAndPublishCommentary({
+      pool: fakePool,
+      eventBus: bus,
+      aiProvider: spyAi,
+      getSubscriberCount: () => 0,
+      ball: { ...baseBall, seq: 4, runs: 1 },
+      forceLlm: true,
+    });
+    expect(llmCalls).toBe(2);
+
+    await bus.close();
   });
 });
