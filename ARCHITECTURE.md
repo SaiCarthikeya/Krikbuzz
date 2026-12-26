@@ -41,7 +41,6 @@ flowchart LR
 packages/shared/   Shared TypeScript interfaces for HTTP payloads & WS events
 apps/api/          Express REST API, native `ws` hub, raw `pg` migrations, simulator, AI pipeline
 apps/web/          Mobile-first React + Tailwind + vite-plugin-pwa frontend
-specs/             Spec-driven development docs (architecture, API, data, AI, UI, tests)
 ```
 
 ---
