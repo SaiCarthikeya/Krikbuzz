@@ -6,7 +6,7 @@ Real-time cricket match centre with live ball-by-ball WebSocket streaming, recon
 
 - **Live URL:** https://krikbuzz-web-osce.onrender.com
 - **API Health:** https://krikbuzz-opod.onrender.com/api/health
-- **Hosting:** Deployed on Render — React + Vite PWA as a Static Site (`krikbuzz-web-osce`), Node/Express + native `ws` API as a Web Service (`krikbuzz-opod`), backed by managed PostgreSQL and **Gemini** AI.
+- **Hosting:** Deployed on Render — React + Vite PWA as a Static Site (`krikbuzz-web-osce`), Node/Express + native `ws` API as a Web Service (`krikbuzz-opod`), backed by managed PostgreSQL, **Render Key Value (Valkey / Redis Pub/Sub `RedisBus`)**, and **Gemini** AI.
 - **Demo Admin Credentials:**
   - **Email:** `admin@krikbuzz.live` *(configured via `ADMIN_EMAIL`)*
   - **Password:** `AdminPassword123!` *(configured via `ADMIN_PASSWORD`)*
@@ -25,33 +25,28 @@ Real-time cricket match centre with live ball-by-ball WebSocket streaming, recon
 
 ## Architecture
 
+### Live Deployment (Render — Managed Redis Pub/Sub)
+
 ```mermaid
 flowchart LR
-    Web["React + Vite PWA\n(useMatchSocket + Offline Cache\n+ Voice Ask + Wicket Alerts\n+ Admin Scenario Popover)"]
-    Nginx["Nginx Reverse Proxy\n(HTTP + WS Upgrade)"]
-    API1["API Instance 1\n(Express + native ws\n+ Simulator enabled)"]
-    API2["API Instance 2\n(Express + native ws\n+ Simulator disabled)"]
-    Redis[("Redis 7\nPub/Sub EventBus")]
-    PG[("PostgreSQL 16\n(matches, balls, users,\npredictions, chat_messages,\ninnings_summaries)")]
+    Web["React + Vite PWA\n(Render Static Site\nuseMatchSocket + Offline Cache\n+ Voice Ask + Wicket Alerts\n+ Admin Scenario Popover)"]
+    API["API + WS Hub\n(Render Web Service\nExpress + native ws\n+ Simulator enabled)"]
+    Redis[("Render Key Value\n(Valkey / Redis Pub/Sub\nRedisBus)")]
+    PG[("PostgreSQL\n(matches, balls, users,\npredictions, chat_messages,\ninnings_summaries)")]
     AI["Async AI Worker\n(Gemini active; Groq drop-in\n+ deterministic fallback)"]
 
-    Web -- "REST /api + WS /ws?matchId=demo&since=N" --> Nginx
-    Nginx --> API1
-    Nginx --> API2
-    API1 <-- "PUBLISH / SUBSCRIBE" --> Redis
-    API2 <-- "PUBLISH / SUBSCRIBE" --> Redis
-    API1 --> PG
-    API2 --> PG
-    API1 -. "fire-and-forget\n(viewer-aware)" .-> AI
-    AI -. "UPDATE commentary /\npublish summary" .-> Redis
+    Web -- "REST /api + WS /ws?matchId=demo&since=N" --> API
+    API <-- "PUBLISH / SUBSCRIBE" --> Redis
+    API --> PG
+    API -. "fire-and-forget\n(viewer-aware)" .-> AI
     AI -. "persist commentary &\ninnings_summaries" .-> PG
 ```
 
-*(In single-instance deployments such as the live Render demo, `REDIS_URL` is omitted so the API runs cleanly on `InMemoryBus`; setting `REDIS_URL` switches transparently to `RedisBus` for multi-instance G1 scaling via Docker Compose + Nginx.)*
+*(The live Render deployment runs on **`RedisBus`** over Render's private internal Key Value URL, ready for multi-instance fan-out. Locally without `REDIS_URL`, it falls back transparently to `InMemoryBus`; see the [Docker Compose G1 Multi-Instance Setup](#docker-compose-g1-multi-instance-setup-2x-api--redis--nginx) below to run 2 API replicas behind Nginx.)*
 
 ### Stack Summary
 - **Monorepo:** npm workspaces (`packages/shared`, `apps/api`, `apps/web`).
-- **Realtime:** Native `ws` library at `/ws?matchId=<id>&since=<seq>` backed by `EventBus` (`InMemoryBus` locally / single-instance Render, `RedisBus` when `REDIS_URL` is set).
+- **Realtime:** Native `ws` library at `/ws?matchId=<id>&since=<seq>` backed by `EventBus` (`RedisBus` in live Render deployment via `REDIS_URL` / Render Key Value; `InMemoryBus` locally when `REDIS_URL` is unset).
 - **Database:** Raw `pg` (node-postgres) with parameterized SQL and plain SQL migrations (`001_init.sql`, `002_innings_summaries.sql`). No ORM.
 - **Auth:** `bcryptjs` + HS256 JWT (`jsonwebtoken`).
 - **AI Pipeline:** The live deployment runs on **Gemini** (`GEMINI_API_KEY`). The provider wrapper (`apps/api/src/ai/provider.ts`) is built to support **Groq** (`GROQ_API_KEY`) as well — set `AI_PRIMARY_PROVIDER=groq` or supply both keys for automatic failover on `429`, `5xx`, network error, or timeout, with deterministic fallbacks if no LLM key is configured.
