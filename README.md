@@ -9,7 +9,7 @@ Real-time cricket match centre with live ball-by-ball WebSocket streaming, recon
 - **Hosting:** Deployed on Render — React + Vite PWA as a Static Site (`krikbuzz-web-osce`), Node/Express + native `ws` API as a Web Service (`krikbuzz-opod`), backed by managed PostgreSQL and **Gemini** AI.
 - **Demo Admin Credentials:**
   - **Email:** `admin@krikbuzz.live` *(configured via `ADMIN_EMAIL`)*
-  - **Password:** `AdminPassword123!` *(configured via `ADMIN_PASSWORD` — change in production)*
+  - **Password:** `AdminPassword123!` *(configured via `ADMIN_PASSWORD`)*
   - Signing up through the UI or `POST /api/auth/signup` always creates a `fan` account (role escalation is blocked server-side).
   - *Note:* Render free Web Services sleep after ~15 minutes of inactivity, so the very first request after idle may take a few seconds to wake up.
 
