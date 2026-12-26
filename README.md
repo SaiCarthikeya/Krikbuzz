@@ -1,0 +1,150 @@
+# Krikbuzz Live
+
+Real-time cricket match centre with live ball-by-ball WebSocket streaming, reconnect-safe replay, over-run predictions & leaderboard, AI-moderated fan chat, grounded "Ask the Match" Q&A (with Voice Ask), async AI commentary, and a PWA offline scorecard.
+
+## Live Demo
+
+- **Live URL:** `<LIVE_DEPLOYED_URL>` *(replace with your deployed frontend URL, e.g. Render / Vercel)*
+- **API Health:** `<LIVE_API_URL>/api/health`
+- **Demo Admin Credentials:**
+  - **Email:** `admin@krikbuzz.live` *(configured via `ADMIN_EMAIL`)*
+  - **Password:** `AdminPassword123!` *(configured via `ADMIN_PASSWORD` — change in production)*
+  - Signing up through the UI or `POST /api/auth/signup` always creates a `fan` account (role escalation is blocked server-side).
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Web["React + Vite PWA\n(useMatchSocket + Offline Cache\n+ Voice Ask)"]
+    Nginx["Nginx Reverse Proxy\n(HTTP + WS Upgrade)"]
+    API1["API Instance 1\n(Express + native ws\n+ Simulator enabled)"]
+    API2["API Instance 2\n(Express + native ws\n+ Simulator disabled)"]
+    Redis[("Redis 7\nPub/Sub EventBus")]
+    PG[("PostgreSQL 16\n(matches, balls, users,\npredictions, chat_messages)")]
+    AI["Async AI Worker\n(Gemini / Groq + fallback)"]
+
+    Web -- "REST /api + WS /ws?matchId=demo&since=N" --> Nginx
+    Nginx --> API1
+    Nginx --> API2
+    API1 <-- "PUBLISH / SUBSCRIBE" --> Redis
+    API2 <-- "PUBLISH / SUBSCRIBE" --> Redis
+    API1 --> PG
+    API2 --> PG
+    API1 -. "fire-and-forget\n(viewer-aware)" .-> AI
+    AI -. "UPDATE commentary /\npublish summary" .-> Redis
+    AI -. "persist commentary" .-> PG
+```
+
+### Stack Summary
+- **Monorepo:** npm workspaces (`packages/shared`, `apps/api`, `apps/web`).
+- **Realtime:** Native `ws` library at `/ws?matchId=<id>&since=<seq>` backed by `EventBus` (`InMemoryBus` locally, `RedisBus` when `REDIS_URL` is set).
+- **Database:** Raw `pg` (node-postgres) with parameterized SQL and plain SQL migrations (`apps/api/src/db/migrations/001_init.sql`). No ORM.
+- **Auth:** `bcryptjs` + HS256 JWT (`jsonwebtoken`).
+- **AI Pipeline:** Gemini / Groq provider with deterministic template fallbacks; LLM commentary runs **off the hot path** and only fires for `demo` simulator ticks when at least 1 WS client is connected (or on admin `/simulate`).
+- **Bonus Features:**
+  - **Voice Ask:** Mic input via browser `SpeechRecognition` / `webkitSpeechRecognition` (hidden gracefully if unsupported) + speaker toggle (`window.speechSynthesis`).
+  - **PWA Offline Scorecard:** `vite-plugin-pwa` (`registerType: 'autoUpdate'`, standalone manifest, asset precaching) + `localStorage` snapshot under `krikbuzz_offline_cache_demo` (scorecard, latest 30 balls, leaderboard) with instant paint and an offline banner when disconnected.
+
+---
+
+## Local Setup
+
+### Prerequisites
+- Node.js 20+ and npm
+- PostgreSQL 16+ running locally (or via Docker)
+
+### 1. Install dependencies
+```bash
+npm install
+```
+
+### 2. Configure environment variables
+Copy the example file and fill in your Postgres URL, JWT secret, and optional AI keys:
+```bash
+cp apps/api/.env.example apps/api/.env
+```
+
+Key variables in `apps/api/.env`:
+- `DATABASE_URL` — Postgres connection string (e.g. `postgres://postgres:postgres@localhost:5432/krikbuzz`)
+- `REDIS_URL` — Optional; leave blank to use `InMemoryBus`, or set `redis://localhost:6379` for multi-instance `RedisBus`
+- `JWT_SECRET` — Secret key (at least 32 characters)
+- `ADMIN_EMAIL` / `ADMIN_PASSWORD` — Seeded demo admin account
+- `GEMINI_API_KEY` / `GROQ_API_KEY` — Optional LLM API keys (gracefully falls back to deterministic templates if omitted)
+- `SIMULATOR_ENABLED` — `true` on one instance to auto-bowl the looping `demo` match
+
+### 3. Build & run in development
+```bash
+npm run build
+npm run dev:api   # http://localhost:4000 (API + /ws)
+npm run dev:web   # http://localhost:5173 (proxies /api and /ws to :4000)
+```
+
+---
+
+## Docker Compose G1 Multi-Instance Setup (2x API + Redis + Nginx)
+
+Runs PostgreSQL 16, Redis 7 Pub/Sub, two API instances (`api-1` with simulator enabled, `api-2` with simulator disabled), and Nginx on port `8080` load-balancing both HTTP and WebSocket upgrades:
+
+```bash
+docker compose up --build
+```
+
+- Load-balanced API: `http://localhost:8080/api/health`
+- Load-balanced WebSocket: `ws://localhost:8080/ws?matchId=demo&since=0`
+
+---
+
+## Verification & Test Commands
+
+```bash
+# Build shared types, API (with migrations), and PWA frontend
+npm run build
+
+# Run unit + full 10-endpoint API contract suite (Vitest)
+npm test
+
+# Run targeted suites individually
+npm run test:unit
+npm run test:contract
+
+# Run 50-client WebSocket fan-out (<1s) & reconnect replay test
+# Requires a running API server (local or Docker Nginx on :8080)
+npm run test:load
+
+# Run the load test against a remote deployment or Docker Nginx
+TARGET_API_URL=http://localhost:8080 TARGET_WS_URL=ws://localhost:8080 npm run test:load
+```
+
+---
+
+## Walkthrough Architecture Notes
+
+### 1. Reconnect Replay (`REPLAYING` -> `pendingBuffer` -> Dedupe Drain -> `LIVE`)
+When a client reconnects to `/ws?matchId=<id>&since=<N>`, live balls may be committed and broadcast **while** the server is querying Postgres for missed rows. To guarantee zero gaps, zero duplicates, and strictly increasing `seq` ordering, `MatchWsHub` (`apps/api/src/ws/hub.ts`) uses a per-socket state machine:
+
+1. **Register in `REPLAYING` mode immediately:** As soon as the match is validated and the room subscription is ensured, the client is added to `room.clients` with `state: 'REPLAYING'`, `pendingBuffer: []`, and `lastSentSeq: since`.
+2. **Buffer live broadcasts during DB read:** While the Postgres query `SELECT * FROM balls WHERE match_id = $1 AND seq > $2 ORDER BY seq ASC` is in flight, any live event arriving from `EventBus` is appended to `client.pendingBuffer` instead of being sent directly.
+3. **Replay historical rows:** Missed balls from Postgres are sent in ascending `seq` order, updating `client.lastSentSeq` for each frame.
+4. **Synchronous dedupe drain & transition:** In a single synchronous Node.js event-loop turn (no `await` inside the loop), `pendingBuffer` is drained in FIFO order. Any ball event with `event.seq <= client.lastSentSeq` is skipped; newer events update `lastSentSeq` and are sent. Finally, `client.pendingBuffer` is cleared and `client.state` flips to `'LIVE'`.
+
+On the frontend, `useMatchSocket` tracks `lastSeqRef` and reconnects with jittered exponential backoff (`min(15000, 1000 * 2^attempt + random(0..500))` ms), always passing `?since=${lastSeqRef.current}`.
+
+### 2. Preventing AI Hallucinations (Deterministic Grounding)
+`POST /api/matches/:id/ask` (`apps/api/src/ai/ask.ts`) **never** lets the LLM compute statistics from raw ball text or answer from general world knowledge:
+
+1. **SQL-backed `MatchStatsSnapshot`:** All deliveries for the active cycle are loaded from Postgres and aggregated deterministically in TypeScript into exact totals: per-innings runs, wickets, overs, run rate, extras breakdown, over totals, batter stats (`runs`, `ballsFaced`, `fours`, `sixes`, `strikeRate`, `isOut`), and bowler stats (`overs`, `runsConceded`, `wickets`, `economy`).
+2. **Pre-computed leaders:** `computeLeaders()` pre-calculates `topScorer`, `topWicketTaker`, `mostSixes`, and `bestEconomy` so the LLM does not have to rank or sum rows.
+3. **Strict refusal system prompt:** The model is given only the serialized `MATCH_DATA` JSON and instructed never to invent or extrapolate facts—if a question cannot be answered from `MATCH_DATA` (e.g., weather in Mumbai, player age, venue, future predictions), it must return the exact refusal: `"I cannot answer that from the current match data."` When no external LLM key is configured or an upstream call fails, a deterministic snapshot answerer responds with the same grounding and refusal guarantees.
+
+### 3. What Breaks First at 100,000 Concurrent Fans (and How to Scale It)
+1. **First to break — Single-node WebSocket memory, file descriptors, and event-loop fan-out:**
+   - 100k open TLS/TCP sockets exceed a single container's RAM (~tens of KB per socket + buffers), default `ulimit -n` file descriptors, and ephemeral port/proxy limits. On a single Node event loop, looping `ws.send()` across 100k sockets per ball risks exceeding the `<1s` fan-out target (especially with backpressure on slow mobile clients).
+   - **Fix:** Horizontally scale stateless WS gateway nodes behind L4/L7 load balancers (e.g. 10–20 nodes × 5k–10k sockets each), serialize each event payload once per room (already implemented in `hub.ts`), tune kernel `ulimit -n` / `somaxconn`, and terminate TLS at the edge/CDN (or offload fan-out to a dedicated edge WS service / Go or Rust gateway).
+2. **Second to break — Postgres connection pool & replay query storms on reconnect:**
+   - If a match event or brief network blip causes tens of thousands of fans to reconnect simultaneously with `?since=N`, every socket hitting `SELECT * FROM balls WHERE seq > $2` will exhaust the Postgres connection pool and saturate CPU/I/O.
+   - **Fix:** Serve reconnect replays from an in-memory/Redis ring buffer (or Redis Streams / `ZRANGEBYSCORE`) holding the latest cycle's balls (only a few hundred small JSON objects per match), add PgBouncer in transaction-pooling mode for DB traffic, and apply jittered exponential backoff (already implemented on the client).
+3. **Third to break — Write/fan-out bottlenecks on chat, predictions, and Redis Pub/Sub:**
+   - A single Redis Pub/Sub channel fans out every message to every node, and high-frequency fan chat/prediction writes can contend on a single primary DB.
+   - **Fix:** Shard Pub/Sub by match ID (or use Kafka/NATS JetStream for durable replayable streams), batch leaderboard recomputation after each over, and enforce distributed rate limiting (Redis token bucket/sliding window) instead of per-instance memory so `429` limits hold across all API replicas.

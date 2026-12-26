@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AuthResponse,
   AuthUser,
@@ -19,6 +19,7 @@ import {
   setStoredToken,
   simulateBall,
 } from './lib/api';
+import { readOfflineCache, writeOfflineCache } from './lib/offlineCache';
 import { useMatchSocket } from './hooks/useMatchSocket';
 import { AuthModal } from './components/AuthModal';
 import { PredictTab } from './components/PredictTab';
@@ -42,10 +43,10 @@ function getBallBadge(ball: Ball): { label: string; className: string } {
     return { label: `${ball.runs + ball.extraRuns}Lb`, className: 'bg-sky-600 text-white' };
   }
   if (ball.runs === 6) {
-    return { label: '6', className: 'bg-emerald-500 text-slate-950' };
+    return { label: '6', className: 'bg-purple-500 text-white' };
   }
   if (ball.runs === 4) {
-    return { label: '4', className: 'bg-teal-500 text-slate-950' };
+    return { label: '4', className: 'bg-blue-500 text-white' };
   }
   if (ball.runs === 0) {
     return { label: '•', className: 'bg-slate-800 text-slate-300' };
@@ -79,17 +80,102 @@ function ConnectionBadge({ state }: { state: string }) {
   );
 }
 
+function ScorecardSkeleton() {
+  return (
+    <div className="space-y-5" aria-busy="true" aria-label="Loading match scorecard">
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 shadow-xl">
+        <div className="flex items-center justify-between gap-2">
+          <div className="h-3.5 w-48 animate-pulse rounded bg-slate-800" />
+          <div className="h-3.5 w-28 animate-pulse rounded bg-slate-800" />
+        </div>
+        <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
+          <div className="space-y-2">
+            <div className="flex items-baseline gap-3">
+              <div className="h-6 w-12 animate-pulse rounded bg-slate-800" />
+              <div className="h-10 w-36 animate-pulse rounded bg-slate-800" />
+              <div className="h-5 w-16 animate-pulse rounded bg-slate-800" />
+            </div>
+            <div className="h-3.5 w-40 animate-pulse rounded bg-slate-800" />
+          </div>
+          <div className="space-y-1.5 text-right">
+            <div className="ml-auto h-3 w-14 animate-pulse rounded bg-slate-800" />
+            <div className="ml-auto h-7 w-16 animate-pulse rounded bg-slate-800" />
+          </div>
+        </div>
+        <div className="mt-5 flex gap-2 border-t border-slate-800/80 pt-3">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div key={idx} className="h-8 w-8 animate-pulse rounded-full bg-slate-800" />
+          ))}
+        </div>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-12">
+        <div className="space-y-2.5 lg:col-span-7">
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div
+              key={idx}
+              className="flex gap-3 rounded-xl border border-slate-800/80 bg-slate-900/60 p-3.5"
+            >
+              <div className="flex flex-col items-center gap-1.5">
+                <div className="h-3 w-8 animate-pulse rounded bg-slate-800" />
+                <div className="h-7 w-7 animate-pulse rounded-full bg-slate-800" />
+              </div>
+              <div className="flex-1 space-y-2">
+                <div className="h-3 w-44 animate-pulse rounded bg-slate-800" />
+                <div className="h-4 w-full animate-pulse rounded bg-slate-800" />
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="hidden rounded-2xl border border-slate-800 bg-slate-900/60 p-4 lg:col-span-5 lg:block">
+          <div className="h-9 w-full animate-pulse rounded-xl bg-slate-800" />
+          <div className="mt-4 grid grid-cols-3 gap-2.5">
+            {Array.from({ length: 3 }).map((_, idx) => (
+              <div key={idx} className="h-20 animate-pulse rounded-xl bg-slate-800" />
+            ))}
+          </div>
+          <div className="mt-5 space-y-2">
+            {Array.from({ length: 3 }).map((_, idx) => (
+              <div key={idx} className="h-8 w-full animate-pulse rounded bg-slate-800" />
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 type MobileTab = 'feed' | 'predict' | 'chat' | 'ask';
 type SideTab = 'predict' | 'chat' | 'ask';
 
+function formatSyncTime(iso: string | null): string {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
 export function App() {
-  const [match, setMatch] = useState<MatchSummary | null>(null);
-  const [initialBalls, setInitialBalls] = useState<Ball[]>([]);
-  const [initialScorecard, setInitialScorecard] = useState<Scorecard | null>(null);
-  const [initialLeaderboard, setInitialLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const initialCacheRef = useRef(readOfflineCache());
+  const cached = initialCacheRef.current;
+
+  const [match, setMatch] = useState<MatchSummary | null>(() => cached?.match ?? null);
+  const [initialBalls, setInitialBalls] = useState<Ball[]>(() => cached?.balls ?? []);
+  const [initialScorecard, setInitialScorecard] = useState<Scorecard | null>(
+    () => cached?.scorecard ?? null,
+  );
+  const [initialLeaderboard, setInitialLeaderboard] = useState<LeaderboardEntry[]>(
+    () => cached?.leaderboard ?? [],
+  );
   const [initialChatMessages, setInitialChatMessages] = useState<ChatMessage[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => !cached?.scorecard);
   const [error, setError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() => cached?.savedAt ?? null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
 
   const [token, setToken] = useState<string | null>(() => getStoredToken());
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -99,6 +185,17 @@ export function App() {
   const [sideTab, setSideTab] = useState<SideTab>('predict');
   const [simulating, setSimulating] = useState(false);
   const [toast, setToast] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   useEffect(() => {
     if (!token) {
@@ -126,7 +223,9 @@ export function App() {
 
     async function load() {
       try {
-        setLoading(true);
+        if (!initialCacheRef.current?.scorecard) {
+          setLoading(true);
+        }
         const matchesData = await fetchMatches();
         const activeMatch =
           matchesData.matches.find((m) => m.id === 'demo') ?? matchesData.matches[0];
@@ -144,20 +243,35 @@ export function App() {
         setInitialBalls(ballsData.balls);
         setInitialLeaderboard(leaderboardData.leaderboard);
         setInitialChatMessages(chatData.messages);
+        setLastSyncedAt(new Date().toISOString());
         setError(null);
       } catch (err) {
         if (!active) return;
-        setError(err instanceof Error ? err.message : 'Failed to load live match');
+        const message = err instanceof Error ? err.message : 'Failed to load live match';
+        if (initialCacheRef.current?.scorecard) {
+          setToast({
+            kind: 'error',
+            text: `Could not refresh live scorecard (${message}). Showing cached data.`,
+          });
+        } else {
+          setError(message);
+        }
       } finally {
         if (active) setLoading(false);
       }
     }
 
-    void load();
+    if (isOnline) {
+      void load();
+    } else if (!initialCacheRef.current?.scorecard) {
+      setLoading(false);
+      setError('You are offline and no cached scorecard is available yet.');
+    }
+
     return () => {
       active = false;
     };
-  }, []);
+  }, [isOnline]);
 
   const {
     balls,
@@ -173,8 +287,24 @@ export function App() {
     initialScorecard,
     initialLeaderboard,
     initialChatMessages,
-    enabled: Boolean(match),
+    enabled: Boolean(match) && isOnline,
   });
+
+  const activeScorecard = scorecard ?? match?.scorecard ?? null;
+
+  // Persist offline snapshot whenever scorecard, balls (latest 30), or leaderboard updates
+  useEffect(() => {
+    if (!activeScorecard && balls.length === 0 && leaderboard.length === 0) return;
+    writeOfflineCache({
+      match,
+      scorecard: activeScorecard,
+      balls,
+      leaderboard,
+    });
+    if (isOnline) {
+      setLastSyncedAt(new Date().toISOString());
+    }
+  }, [match, activeScorecard, balls, leaderboard, isOnline]);
 
   const latestBall = balls.length > 0 ? balls[balls.length - 1] : null;
   const activeCycleBalls = useMemo(() => {
@@ -186,7 +316,7 @@ export function App() {
 
   const recentFeed = useMemo(() => [...balls].reverse().slice(0, 40), [balls]);
   const recentStrip = useMemo(() => activeCycleBalls.slice(-12), [activeCycleBalls]);
-  const activeScorecard = scorecard ?? match?.scorecard ?? null;
+  const displayConnectionState = isOnline ? connectionState : 'disconnected';
 
   const handleAuthSuccess = (auth: AuthResponse) => {
     setStoredToken(auth.token);
@@ -223,6 +353,24 @@ export function App() {
     }
   };
 
+  const fallbackMatch: MatchSummary | null =
+    match ??
+    (activeScorecard
+      ? {
+          id: 'demo',
+          title: 'Krikbuzz Live Demo Match',
+          teamA: activeScorecard.battingTeam,
+          teamB: activeScorecard.bowlingTeam,
+          status: 'live',
+          oversPerInnings: 5,
+          cycleId: latestBall?.cycleId ?? 1,
+          currentInnings: latestBall?.innings ?? 1,
+          currentOver: latestBall?.over ?? 1,
+          lastSeq: latestBall?.seq ?? 0,
+          scorecard: activeScorecard,
+        }
+      : null);
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <header className="sticky top-0 z-20 border-b border-slate-800/80 bg-slate-900/90 backdrop-blur">
@@ -236,15 +384,15 @@ export function App() {
               <p className="text-[11px] text-slate-400">Real-time Match Centre</p>
             </div>
             <div className="ml-1">
-              <ConnectionBadge state={connectionState} />
+              <ConnectionBadge state={displayConnectionState} />
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            {user?.role === 'admin' && match && (
+            {user?.role === 'admin' && fallbackMatch && (
               <button
                 type="button"
-                disabled={simulating}
+                disabled={simulating || !isOnline}
                 onClick={() => void handleSimulateBall()}
                 className="rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:opacity-60"
               >
@@ -290,8 +438,27 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-5xl space-y-5 px-4 py-5">
+        {!isOnline && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/50 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-100"
+          >
+            <div className="flex items-center gap-2 font-semibold">
+              <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden="true" />
+              <span>Offline - showing last synced scorecard</span>
+            </div>
+            {lastSyncedAt && (
+              <span className="tabular-nums text-amber-200/80">
+                Last synced at {formatSyncTime(lastSyncedAt)}
+              </span>
+            )}
+          </div>
+        )}
+
         {toast && (
           <div
+            role={toast.kind === 'error' ? 'alert' : 'status'}
             className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs ${
               toast.kind === 'error'
                 ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
@@ -310,29 +477,29 @@ export function App() {
           </div>
         )}
 
-        {loading && (
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-slate-400">
-            Loading live match scorecard...
-          </div>
-        )}
+        {loading && <ScorecardSkeleton />}
 
-        {error && !loading && (
-          <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-6 text-sm text-rose-200">
+        {error && !loading && !activeScorecard && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-6 text-sm text-rose-200"
+          >
             <p className="font-semibold">Unable to connect to Krikbuzz API</p>
             <p className="mt-1 text-rose-300/90">{error}</p>
           </div>
         )}
 
-        {match && activeScorecard && !loading && (
+        {fallbackMatch && activeScorecard && !loading && (
           <>
             <section
               aria-live="polite"
+              aria-atomic="false"
               className="rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/40 p-5 shadow-xl"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                <span className="font-medium text-slate-300">{match.title}</span>
-                <span>
-                  {match.oversPerInnings} overs / innings
+                <span className="font-medium text-slate-300">{fallbackMatch.title}</span>
+                <span className="tabular-nums">
+                  {fallbackMatch.oversPerInnings} overs / innings
                   {latestBall
                     ? ` · Cycle #${latestBall.cycleId} · Inn ${latestBall.innings}`
                     : ''}
@@ -358,7 +525,7 @@ export function App() {
                       {activeScorecard.bowlingTeam}
                     </span>
                     {activeScorecard.target !== null && (
-                      <span className="ml-2 text-amber-300">
+                      <span className="ml-2 tabular-nums text-amber-300">
                         · Target {activeScorecard.target} (need{' '}
                         {Math.max(0, activeScorecard.target - activeScorecard.runs)} runs)
                       </span>
@@ -544,7 +711,7 @@ export function App() {
 
                 {sideTab === 'predict' && (
                   <PredictTab
-                    match={match}
+                    match={fallbackMatch}
                     latestBall={latestBall}
                     scorecard={activeScorecard}
                     leaderboard={leaderboard}
@@ -556,7 +723,7 @@ export function App() {
 
                 {sideTab === 'chat' && (
                   <ChatTab
-                    matchId={match.id}
+                    matchId={fallbackMatch.id}
                     messages={chatMessages}
                     user={user}
                     token={token}
@@ -564,7 +731,7 @@ export function App() {
                   />
                 )}
 
-                {sideTab === 'ask' && <AskTab matchId={match.id} token={token} />}
+                {sideTab === 'ask' && <AskTab matchId={fallbackMatch.id} token={token} />}
               </aside>
             </div>
           </>
