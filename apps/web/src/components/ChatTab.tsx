@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { MessageSquare, Send, X } from 'lucide-react';
 import type { AuthUser, ChatMessage } from '@krikbuzz/shared';
 import { ApiError, sendChatMessage } from '../lib/api';
+import { cn, formatTime } from '../lib/utils';
+import { UserAvatar } from './CricketAssets';
+import { Alert } from './ui/alert';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
+import { Input } from './ui/input';
 
 interface ChatTabProps {
   matchId: string;
@@ -17,14 +25,6 @@ interface ChatErrorBanner {
 }
 
 const MAX_LENGTH = 300;
-
-function formatTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  } catch {
-    return '';
-  }
-}
 
 export function ChatTab({
   matchId,
@@ -64,34 +64,34 @@ export function ChatTab({
           const waitHint = err.retryAfterSec ? ` Try again in ${err.retryAfterSec}s.` : '';
           setErrorBanner({
             status: 429,
-            title: 'Slow down: max 5 messages per 10 seconds',
-            detail: `Rate limit reached.${waitHint}`,
+            title: 'Easy there — max 5 messages every 10 seconds',
+            detail: `Give it a breather.${waitHint}`,
           });
         } else if (err.status === 422) {
           setErrorBanner({
             status: 422,
-            title: 'Message blocked by AI moderation',
-            detail: 'Please keep fan chat respectful — abusive language is not posted.',
+            title: "That message wasn't posted",
+            detail: 'Keep crowd chat friendly — abusive language is filtered out.',
           });
         } else if (err.status === 401) {
           setErrorBanner({
             status: 401,
             title: 'Session expired',
-            detail: 'Please log in again to post in fan chat.',
+            detail: 'Sign in again to jump back into the chat.',
           });
           onRequireAuth();
         } else {
           setErrorBanner({
             status: err.status,
-            title: 'Could not send message',
+            title: "Couldn't send message",
             detail: err.message,
           });
         }
       } else {
         setErrorBanner({
           status: null,
-          title: 'Network error',
-          detail: 'Failed to send your message. Please try again.',
+          title: 'Connection hiccup',
+          detail: "Couldn't send your message. Try again.",
         });
       }
     } finally {
@@ -100,118 +100,131 @@ export function ChatTab({
   };
 
   return (
-    <section className="flex flex-col rounded-2xl border border-slate-800 bg-slate-900/75 p-4 shadow-lg">
-      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+    <Card className="flex flex-col overflow-hidden">
+      <CardHeader>
         <div>
-          <h2 className="text-sm font-bold uppercase tracking-wider text-slate-200">
-            Fan Chat
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-400">
-            AI-moderated live banter · Max 5 messages / 10s
-          </p>
+          <CardTitle className="flex items-center gap-1.5">
+            <MessageSquare className="h-4 w-4 text-primary" />
+            Crowd chat
+          </CardTitle>
+          <CardDescription>Live banter · Keep it friendly</CardDescription>
         </div>
-        <span className="rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-xs tabular-nums text-slate-300">
+        <Badge variant="secondary" className="tabular-nums">
           {messages.length}
-        </span>
-      </div>
+        </Badge>
+      </CardHeader>
 
-      <div className="mt-3 h-72 space-y-2.5 overflow-y-auto pr-1 sm:h-80">
-        {messages.length === 0 ? (
-          <div className="flex h-full items-center justify-center rounded-xl border border-slate-800 bg-slate-950/60 p-6 text-center text-xs text-slate-400">
-            Be the first to chat about the match!
-          </div>
-        ) : (
-          messages.map((msg) => {
-            const isMe = user?.id === msg.userId;
-            return (
-              <div
-                key={msg.id}
-                className={`rounded-xl border px-3 py-2 text-sm ${
-                  isMe
-                    ? 'ml-6 border-emerald-500/35 bg-emerald-500/10'
-                    : 'mr-6 border-slate-800 bg-slate-950/80'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span
-                    className={`font-semibold ${isMe ? 'text-emerald-300' : 'text-slate-300'}`}
+      <CardContent className="space-y-3">
+        <div className="scrollbar-thin h-72 space-y-2.5 overflow-y-auto pr-1 sm:h-80">
+          {messages.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-border bg-muted/35 p-6 text-center">
+              <MessageSquare className="h-6 w-6 text-muted-foreground/60" />
+              <p className="mt-2 text-xs font-semibold text-foreground">Quiet in the stands</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Kick off the chat with your take on this match.
+              </p>
+            </div>
+          ) : (
+            messages.map((msg) => {
+              const isMe = user?.id === msg.userId;
+              return (
+                <div
+                  key={msg.id}
+                  className={cn(
+                    'flex items-start gap-2',
+                    isMe ? 'flex-row-reverse pl-6' : 'pr-6',
+                  )}
+                >
+                  <UserAvatar name={msg.userName} size="xs" />
+                  <div
+                    className={cn(
+                      'min-w-0 flex-1 rounded-xl border px-3 py-2 text-sm',
+                      isMe
+                        ? 'border-primary/25 bg-primary/[0.08]'
+                        : 'border-border bg-muted/40',
+                    )}
                   >
-                    {msg.userName}
-                    {isMe && <span className="ml-1 opacity-75">(You)</span>}
-                  </span>
-                  <span className="tabular-nums text-slate-500">{formatTime(msg.createdAt)}</span>
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span
+                        className={cn(
+                          'truncate font-semibold',
+                          isMe ? 'text-primary' : 'text-foreground',
+                        )}
+                      >
+                        {isMe ? 'You' : msg.userName}
+                      </span>
+                      <span className="shrink-0 tabular-nums text-muted-foreground">
+                        {formatTime(msg.createdAt)}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 break-words text-foreground/90">{msg.text}</p>
+                  </div>
                 </div>
-                <p className="mt-1 break-words text-slate-100">{msg.text}</p>
-              </div>
-            );
-          })
-        )}
-        <div ref={endRef} />
-      </div>
-
-      {errorBanner && (
-        <div
-          role="alert"
-          className={`mt-3 flex items-start justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs ${
-            errorBanner.status === 429
-              ? 'border-amber-500/45 bg-amber-500/10 text-amber-200'
-              : 'border-rose-500/45 bg-rose-500/10 text-rose-200'
-          }`}
-        >
-          <div>
-            <p className="font-bold">{errorBanner.title}</p>
-            <p className="mt-0.5 opacity-90">{errorBanner.detail}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setErrorBanner(null)}
-            aria-label="Dismiss chat error"
-            className="rounded px-1.5 py-0.5 font-bold opacity-75 hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-slate-400"
-          >
-            ×
-          </button>
+              );
+            })
+          )}
+          <div ref={endRef} />
         </div>
-      )}
 
-      {user ? (
-        <form onSubmit={(e) => void handleSubmit(e)} className="mt-3 space-y-2">
-          <div className="flex gap-2">
-            <label htmlFor="fan-chat-input" className="sr-only">
-              Chat message
-            </label>
-            <input
-              id="fan-chat-input"
-              type="text"
-              value={text}
-              maxLength={MAX_LENGTH}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Say something about the match..."
-              className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
-            />
+        {errorBanner && (
+          <Alert
+            role="alert"
+            variant={errorBanner.status === 429 ? 'warning' : 'destructive'}
+          >
+            <div>
+              <p className="font-semibold">{errorBanner.title}</p>
+              <p className="mt-0.5 opacity-90">{errorBanner.detail}</p>
+            </div>
             <button
-              type="submit"
-              disabled={sending || text.trim().length === 0}
-              className="shrink-0 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              type="button"
+              onClick={() => setErrorBanner(null)}
+              aria-label="Dismiss chat error"
+              className="rounded p-0.5 opacity-75 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              {sending ? 'Sending...' : 'Send'}
+              <X className="h-3.5 w-3.5" />
             </button>
+          </Alert>
+        )}
+
+        {user ? (
+          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-1.5">
+            <div className="flex gap-2">
+              <label htmlFor="fan-chat-input" className="sr-only">
+                Chat message
+              </label>
+              <Input
+                id="fan-chat-input"
+                value={text}
+                maxLength={MAX_LENGTH}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="React to that ball..."
+                className="min-w-0 flex-1"
+              />
+              <Button
+                type="submit"
+                size="default"
+                disabled={sending || text.trim().length === 0}
+                className="h-10 shrink-0 px-3.5"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span className="sr-only sm:not-sr-only">
+                  {sending ? 'Sending...' : 'Send'}
+                </span>
+              </Button>
+            </div>
+            <div className="flex justify-end text-[11px] tabular-nums text-muted-foreground">
+              {text.length}/{MAX_LENGTH}
+            </div>
+          </form>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/45 px-3.5 py-3 text-xs text-muted-foreground">
+            <span>Sign in to join the crowd chat.</span>
+            <Button size="sm" onClick={onRequireAuth}>
+              Sign in
+            </Button>
           </div>
-          <div className="flex justify-end text-[11px] tabular-nums text-slate-500">
-            {text.length}/{MAX_LENGTH}
-          </div>
-        </form>
-      ) : (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-3 text-xs text-slate-300">
-          <span>Log in or sign up to join the live fan chat.</span>
-          <button
-            type="button"
-            onClick={onRequireAuth}
-            className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400"
-          >
-            Log in / Sign up
-          </button>
-        </div>
-      )}
-    </section>
+        )}
+      </CardContent>
+    </Card>
   );
 }

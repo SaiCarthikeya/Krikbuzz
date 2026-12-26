@@ -4,6 +4,7 @@ import type {
   BallsResponse,
   CreatePredictionResponse,
   ExtraType,
+  InningsSummariesResponse,
   LeaderboardResponse,
   MatchesResponse,
   MatchSummary,
@@ -12,6 +13,7 @@ import type {
 } from '@krikbuzz/shared';
 import { askTheMatch } from '../ai/ask.js';
 import type { AiProvider } from '../ai/provider.js';
+import { getInningsSummaries } from '../ai/summary.js';
 import type { DbPool } from '../db/pool.js';
 import { buildScorecard } from '../engine/cricket.js';
 import { createPrediction, getLeaderboard } from '../engine/predictions.js';
@@ -165,6 +167,17 @@ export function createMatchesRouter(
 
       const leaderboard = await getLeaderboard(pool, matchId);
       const body: LeaderboardResponse = { leaderboard };
+      res.status(200).json(body);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/:id/summaries', async (req, res, next) => {
+    try {
+      const matchId = req.params.id;
+      const summaries = await getInningsSummaries(pool, matchId);
+      const body: InningsSummariesResponse = { summaries };
       res.status(200).json(body);
     } catch (err) {
       next(err);

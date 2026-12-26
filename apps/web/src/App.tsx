@@ -1,17 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { WifiOff, X } from 'lucide-react';
 import type {
   AuthResponse,
   AuthUser,
   Ball,
   ChatMessage,
+  InningsSummary,
   LeaderboardEntry,
   MatchSummary,
   Scorecard,
+  SimulateBallRequest,
 } from '@krikbuzz/shared';
 import {
   ApiError,
   fetchBalls,
   fetchChatMessages,
+  fetchInningsSummaries,
   fetchLeaderboard,
   fetchMatches,
   fetchMe,
@@ -19,146 +23,106 @@ import {
   setStoredToken,
   simulateBall,
 } from './lib/api';
-import { readOfflineCache, writeOfflineCache } from './lib/offlineCache';
+import {
+  getNotificationPermission,
+  readWicketAlertsEnabled,
+  requestNotificationPermission,
+  showWicketNotification,
+  writeWicketAlertsEnabled,
+  type NotificationPermissionState,
+} from './lib/notifications';
+import { readOfflineCache, type OfflineScorecardCache, writeOfflineCache } from './lib/offlineCache';
+import { useAppRoute } from './lib/router';
+import { useTheme } from './lib/theme';
+import { computeCycleStats, formatTime } from './lib/utils';
 import { useMatchSocket } from './hooks/useMatchSocket';
-import { AuthModal } from './components/AuthModal';
+import { Header } from './components/Header';
+import { ScoreboardCard } from './components/ScoreboardCard';
+import { BallFeed } from './components/BallFeed';
 import { PredictTab } from './components/PredictTab';
 import { ChatTab } from './components/ChatTab';
 import { AskTab } from './components/AskTab';
+import { AuthPage } from './components/AuthPage';
+import { ProfilePage } from './components/ProfilePage';
+import { SignedOutPage } from './components/SignedOutPage';
+import { Alert } from './components/ui/alert';
+import { Card } from './components/ui/card';
+import { Skeleton } from './components/ui/skeleton';
+import { TabsList, TabsTrigger } from './components/ui/tabs';
 
-function getBallBadge(ball: Ball): { label: string; className: string } {
-  if (ball.isWicket) {
-    return { label: 'W', className: 'bg-rose-600 text-white' };
-  }
-  if (ball.extraType === 'wide') {
-    return { label: `${ball.runs + ball.extraRuns}Wd`, className: 'bg-amber-500 text-slate-950' };
-  }
-  if (ball.extraType === 'noball') {
-    return { label: `${ball.runs + ball.extraRuns}Nb`, className: 'bg-amber-500 text-slate-950' };
-  }
-  if (ball.extraType === 'bye') {
-    return { label: `${ball.runs + ball.extraRuns}B`, className: 'bg-sky-600 text-white' };
-  }
-  if (ball.extraType === 'legbye') {
-    return { label: `${ball.runs + ball.extraRuns}Lb`, className: 'bg-sky-600 text-white' };
-  }
-  if (ball.runs === 6) {
-    return { label: '6', className: 'bg-purple-500 text-white' };
-  }
-  if (ball.runs === 4) {
-    return { label: '4', className: 'bg-blue-500 text-white' };
-  }
-  if (ball.runs === 0) {
-    return { label: '•', className: 'bg-slate-800 text-slate-300' };
-  }
-  return { label: String(ball.runs), className: 'bg-slate-700 text-slate-100' };
-}
-
-function ConnectionBadge({ state }: { state: string }) {
-  const styles: Record<string, string> = {
-    connected: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
-    connecting: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
-    reconnecting: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
-    disconnected: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
-  };
-  const labels: Record<string, string> = {
-    connected: 'LIVE',
-    connecting: 'CONNECTING',
-    reconnecting: 'RECONNECTING',
-    disconnected: 'OFFLINE',
-  };
-
-  return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-wide ${styles[state] ?? styles.disconnected}`}
-    >
-      <span
-        className={`h-2 w-2 rounded-full ${state === 'connected' ? 'bg-emerald-400 animate-pulse' : state === 'disconnected' ? 'bg-rose-400' : 'bg-amber-400'}`}
-      />
-      {labels[state] ?? 'OFFLINE'}
-    </span>
-  );
-}
+type MobileTab = 'feed' | 'predict' | 'chat' | 'ask';
+type SideTab = 'predict' | 'chat' | 'ask';
 
 function ScorecardSkeleton() {
   return (
     <div className="space-y-5" aria-busy="true" aria-label="Loading match scorecard">
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 shadow-xl">
+      <Card className="p-5 sm:p-6">
         <div className="flex items-center justify-between gap-2">
-          <div className="h-3.5 w-48 animate-pulse rounded bg-slate-800" />
-          <div className="h-3.5 w-28 animate-pulse rounded bg-slate-800" />
+          <Skeleton className="h-3.5 w-48" />
+          <Skeleton className="h-5 w-24 rounded-full" />
         </div>
-        <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex items-baseline gap-3">
-              <div className="h-6 w-12 animate-pulse rounded bg-slate-800" />
-              <div className="h-10 w-36 animate-pulse rounded bg-slate-800" />
-              <div className="h-5 w-16 animate-pulse rounded bg-slate-800" />
+        <div className="mt-5 flex flex-wrap items-end justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <Skeleton className="h-12 w-12 rounded-full" />
+            <div className="space-y-2">
+              <Skeleton className="h-10 w-36" />
+              <Skeleton className="h-3.5 w-44" />
             </div>
-            <div className="h-3.5 w-40 animate-pulse rounded bg-slate-800" />
           </div>
-          <div className="space-y-1.5 text-right">
-            <div className="ml-auto h-3 w-14 animate-pulse rounded bg-slate-800" />
-            <div className="ml-auto h-7 w-16 animate-pulse rounded bg-slate-800" />
+          <div className="flex gap-5">
+            <Skeleton className="h-10 w-14" />
+            <Skeleton className="h-10 w-14" />
           </div>
         </div>
-        <div className="mt-5 flex gap-2 border-t border-slate-800/80 pt-3">
+        <Skeleton className="mt-5 h-1.5 w-full rounded-full" />
+        <div className="mt-4 flex gap-2">
           {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} className="h-8 w-8 animate-pulse rounded-full bg-slate-800" />
+            <Skeleton key={idx} className="h-7 w-7 rounded-full" />
           ))}
         </div>
-      </div>
+      </Card>
 
       <div className="grid gap-5 lg:grid-cols-12">
         <div className="space-y-2.5 lg:col-span-7">
           {Array.from({ length: 4 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="flex gap-3 rounded-xl border border-slate-800/80 bg-slate-900/60 p-3.5"
-            >
-              <div className="flex flex-col items-center gap-1.5">
-                <div className="h-3 w-8 animate-pulse rounded bg-slate-800" />
-                <div className="h-7 w-7 animate-pulse rounded-full bg-slate-800" />
+            <Card key={idx} className="flex gap-3 p-3.5">
+              <div className="flex w-10 flex-col items-center gap-1.5">
+                <Skeleton className="h-3 w-7" />
+                <Skeleton className="h-7 w-7 rounded-full" />
               </div>
               <div className="flex-1 space-y-2">
-                <div className="h-3 w-44 animate-pulse rounded bg-slate-800" />
-                <div className="h-4 w-full animate-pulse rounded bg-slate-800" />
+                <Skeleton className="h-3 w-40" />
+                <Skeleton className="h-4 w-full" />
               </div>
-            </div>
+            </Card>
           ))}
         </div>
-        <div className="hidden rounded-2xl border border-slate-800 bg-slate-900/60 p-4 lg:col-span-5 lg:block">
-          <div className="h-9 w-full animate-pulse rounded-xl bg-slate-800" />
-          <div className="mt-4 grid grid-cols-3 gap-2.5">
-            {Array.from({ length: 3 }).map((_, idx) => (
-              <div key={idx} className="h-20 animate-pulse rounded-xl bg-slate-800" />
-            ))}
-          </div>
-          <div className="mt-5 space-y-2">
-            {Array.from({ length: 3 }).map((_, idx) => (
-              <div key={idx} className="h-8 w-full animate-pulse rounded bg-slate-800" />
-            ))}
-          </div>
+        <div className="hidden lg:col-span-5 lg:block">
+          <Card className="space-y-4 p-4">
+            <Skeleton className="h-9 w-full rounded-xl" />
+            <div className="grid grid-cols-3 gap-2.5">
+              {Array.from({ length: 3 }).map((_, idx) => (
+                <Skeleton key={idx} className="h-20 rounded-xl" />
+              ))}
+            </div>
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </Card>
         </div>
       </div>
     </div>
   );
 }
 
-type MobileTab = 'feed' | 'predict' | 'chat' | 'ask';
-type SideTab = 'predict' | 'chat' | 'ask';
-
-function formatSyncTime(iso: string | null): string {
-  if (!iso) return '';
-  try {
-    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  } catch {
-    return '';
-  }
-}
-
 export function App() {
-  const initialCacheRef = useRef(readOfflineCache());
+  const { theme, setTheme, toggleTheme } = useTheme();
+  const { route, navigate } = useAppRoute();
+
+  // Read cached snapshot once lazily on mount
+  const initialCacheRef = useRef<OfflineScorecardCache | null | undefined>(undefined);
+  if (initialCacheRef.current === undefined) {
+    initialCacheRef.current = readOfflineCache();
+  }
   const cached = initialCacheRef.current;
 
   const [match, setMatch] = useState<MatchSummary | null>(() => cached?.match ?? null);
@@ -170,6 +134,9 @@ export function App() {
     () => cached?.leaderboard ?? [],
   );
   const [initialChatMessages, setInitialChatMessages] = useState<ChatMessage[]>([]);
+  const [initialInningsSummaries, setInitialInningsSummaries] = useState<InningsSummary[]>(
+    () => cached?.inningsSummaries ?? [],
+  );
   const [loading, setLoading] = useState<boolean>(() => !cached?.scorecard);
   const [error, setError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() => cached?.savedAt ?? null);
@@ -179,12 +146,34 @@ export function App() {
 
   const [token, setToken] = useState<string | null>(() => getStoredToken());
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const [mobileTab, setMobileTab] = useState<MobileTab>('feed');
   const [sideTab, setSideTab] = useState<SideTab>('predict');
   const [simulating, setSimulating] = useState(false);
   const [toast, setToast] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
+  const [showCompactBar, setShowCompactBar] = useState(false);
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermissionState>(
+    () => getNotificationPermission(),
+  );
+  const [wicketAlertsEnabled, setWicketAlertsEnabled] = useState<boolean>(() => {
+    const permission = getNotificationPermission();
+    return permission === 'granted' && readWicketAlertsEnabled();
+  });
+
+  const heroSentinelRef = useRef<HTMLDivElement | null>(null);
+  const lastNotifiedWicketSeqRef = useRef<number>(
+    (cached?.balls ?? []).reduce((max, b) => Math.max(max, b.seq), 0),
+  );
+  const wicketAlertsEnabledRef = useRef<boolean>(wicketAlertsEnabled);
+  const notificationPermissionRef = useRef<NotificationPermissionState>(notificationPermission);
+
+  useEffect(() => {
+    wicketAlertsEnabledRef.current = wicketAlertsEnabled;
+  }, [wicketAlertsEnabled]);
+
+  useEffect(() => {
+    notificationPermissionRef.current = notificationPermission;
+  }, [notificationPermission]);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -230,28 +219,34 @@ export function App() {
         const activeMatch =
           matchesData.matches.find((m) => m.id === 'demo') ?? matchesData.matches[0];
         if (!activeMatch) {
-          throw new Error('No matches found');
+          throw new Error('No live match available right now.');
         }
-        const [ballsData, leaderboardData, chatData] = await Promise.all([
+        const [ballsData, leaderboardData, chatData, summariesData] = await Promise.all([
           fetchBalls(activeMatch.id, 0),
           fetchLeaderboard(activeMatch.id).catch(() => ({ leaderboard: [] })),
           fetchChatMessages(activeMatch.id).catch(() => ({ messages: [] })),
+          fetchInningsSummaries(activeMatch.id).catch(() => ({ summaries: [] })),
         ]);
         if (!active) return;
         setMatch(activeMatch);
         setInitialScorecard(activeMatch.scorecard);
         setInitialBalls(ballsData.balls);
+        lastNotifiedWicketSeqRef.current = Math.max(
+          lastNotifiedWicketSeqRef.current,
+          ballsData.balls.reduce((max, b) => Math.max(max, b.seq), 0),
+        );
         setInitialLeaderboard(leaderboardData.leaderboard);
         setInitialChatMessages(chatData.messages);
+        setInitialInningsSummaries(summariesData.summaries);
         setLastSyncedAt(new Date().toISOString());
         setError(null);
       } catch (err) {
         if (!active) return;
-        const message = err instanceof Error ? err.message : 'Failed to load live match';
+        const message = err instanceof Error ? err.message : "Couldn't load the live match.";
         if (initialCacheRef.current?.scorecard) {
           setToast({
             kind: 'error',
-            text: `Could not refresh live scorecard (${message}). Showing cached data.`,
+            text: `Couldn't refresh live scores (${message}). Showing your last saved view.`,
           });
         } else {
           setError(message);
@@ -265,13 +260,30 @@ export function App() {
       void load();
     } else if (!initialCacheRef.current?.scorecard) {
       setLoading(false);
-      setError('You are offline and no cached scorecard is available yet.');
+      setError("You're offline and there's no saved scorecard on this device yet.");
     }
 
     return () => {
       active = false;
     };
   }, [isOnline]);
+
+  const handleLiveBall = useCallback((ball: Ball) => {
+    if (!ball.isWicket) return;
+    if (ball.seq <= lastNotifiedWicketSeqRef.current) return;
+
+    // Guard against replayed historical wickets on reconnect
+    const createdMs = Date.parse(ball.createdAt);
+    const isFresh = !Number.isFinite(createdMs) || Math.abs(Date.now() - createdMs) <= 20_000;
+    lastNotifiedWicketSeqRef.current = ball.seq;
+    if (!isFresh) return;
+
+    if (!wicketAlertsEnabledRef.current || notificationPermissionRef.current !== 'granted') {
+      return;
+    }
+
+    void showWicketNotification(ball);
+  }, []);
 
   const {
     balls,
@@ -287,12 +299,13 @@ export function App() {
     initialScorecard,
     initialLeaderboard,
     initialChatMessages,
+    initialInningsSummaries,
+    onLiveBall: handleLiveBall,
     enabled: Boolean(match) && isOnline,
   });
 
   const activeScorecard = scorecard ?? match?.scorecard ?? null;
 
-  // Persist offline snapshot whenever scorecard, balls (latest 30), or leaderboard updates
   useEffect(() => {
     if (!activeScorecard && balls.length === 0 && leaderboard.length === 0) return;
     writeOfflineCache({
@@ -300,13 +313,42 @@ export function App() {
       scorecard: activeScorecard,
       balls,
       leaderboard,
+      inningsSummaries: inningsSummaries
+        .filter((item) => item.highlights.length >= 3)
+        .map((item) => ({
+          matchId: match?.id ?? 'demo',
+          cycleId: item.cycleId ?? match?.cycleId ?? 1,
+          innings: item.innings,
+          summary: item.summary,
+          highlights: [item.highlights[0], item.highlights[1], item.highlights[2]],
+          createdAt: item.createdAt ?? new Date().toISOString(),
+        })),
     });
     if (isOnline) {
       setLastSyncedAt(new Date().toISOString());
     }
-  }, [match, activeScorecard, balls, leaderboard, isOnline]);
+  }, [match, activeScorecard, balls, leaderboard, inningsSummaries, isOnline]);
+
+  useEffect(() => {
+    if (route !== 'match') {
+      setShowCompactBar(false);
+      return;
+    }
+    const target = heroSentinelRef.current;
+    if (!target || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setShowCompactBar(!entries[0].isIntersecting);
+      },
+      { threshold: 0, rootMargin: '-56px 0px 0px 0px' },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [route, loading, activeScorecard]);
 
   const latestBall = balls.length > 0 ? balls[balls.length - 1] : null;
+  const activeCycleId = latestBall?.cycleId ?? null;
+
   const activeCycleBalls = useMemo(() => {
     if (!latestBall) return balls;
     return balls.filter(
@@ -314,32 +356,98 @@ export function App() {
     );
   }, [balls, latestBall]);
 
-  const recentFeed = useMemo(() => [...balls].reverse().slice(0, 40), [balls]);
-  const recentStrip = useMemo(() => activeCycleBalls.slice(-12), [activeCycleBalls]);
+  const cycleStats = useMemo(
+    () => computeCycleStats(balls, activeCycleId),
+    [balls, activeCycleId],
+  );
+
+  const recentStrip = useMemo(() => activeCycleBalls.slice(-10), [activeCycleBalls]);
   const displayConnectionState = isOnline ? connectionState : 'disconnected';
 
   const handleAuthSuccess = (auth: AuthResponse) => {
     setStoredToken(auth.token);
     setToken(auth.token);
     setUser(auth.user);
-    setToast({ kind: 'info', text: `Signed in as ${auth.user.name} (${auth.user.role}).` });
+    setToast({
+      kind: 'info',
+      text:
+        auth.user.role === 'admin'
+          ? `Hey ${auth.user.name}, you're signed in as admin.`
+          : `Hey ${auth.user.name}, you're in!`,
+    });
+    navigate('match', { replace: true });
   };
 
   const handleLogout = () => {
     setStoredToken(null);
     setToken(null);
     setUser(null);
-    setToast({ kind: 'info', text: 'Logged out.' });
+    setToast(null);
+    navigate('signed-out');
   };
 
-  const handleSimulateBall = async () => {
+  const handleToggleWicketAlerts = async () => {
+    const currentPermission = getNotificationPermission();
+    setNotificationPermission(currentPermission);
+
+    if (currentPermission === 'unsupported') {
+      setToast({
+        kind: 'error',
+        text: 'Browser notifications are not supported on this device.',
+      });
+      return;
+    }
+
+    if (currentPermission === 'denied') {
+      setWicketAlertsEnabled(false);
+      writeWicketAlertsEnabled(false);
+      setToast({
+        kind: 'error',
+        text: 'Notifications are blocked. Allow them in your browser site settings to get wicket alerts.',
+      });
+      return;
+    }
+
+    if (wicketAlertsEnabled && currentPermission === 'granted') {
+      setWicketAlertsEnabled(false);
+      writeWicketAlertsEnabled(false);
+      setToast({ kind: 'info', text: 'Wicket alerts turned off.' });
+      return;
+    }
+
+    const permission =
+      currentPermission === 'granted'
+        ? 'granted'
+        : await requestNotificationPermission();
+    setNotificationPermission(permission);
+
+    if (permission === 'granted') {
+      // Do not fire retroactively for already-seen deliveries
+      lastNotifiedWicketSeqRef.current = Math.max(
+        lastNotifiedWicketSeqRef.current,
+        balls.reduce((max, b) => Math.max(max, b.seq), 0),
+      );
+      setWicketAlertsEnabled(true);
+      writeWicketAlertsEnabled(true);
+      setToast({ kind: 'info', text: 'Wicket alerts turned on for live wickets.' });
+    } else if (permission === 'denied') {
+      setWicketAlertsEnabled(false);
+      writeWicketAlertsEnabled(false);
+      setToast({
+        kind: 'error',
+        text: 'Notifications were blocked. You can re-enable them in browser settings anytime.',
+      });
+    }
+  };
+
+  const handleSimulateBall = async (override?: SimulateBallRequest) => {
     if (!match || !token || simulating) return;
     setSimulating(true);
     setToast(null);
     try {
-      await simulateBall(match.id, token);
+      await simulateBall(match.id, token, override);
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'Failed to simulate delivery';
+      const msg = err instanceof ApiError ? err.message : "Couldn't bowl the next ball.";
       setToast({ kind: 'error', text: msg });
     } finally {
       setSimulating(false);
@@ -358,7 +466,7 @@ export function App() {
     (activeScorecard
       ? {
           id: 'demo',
-          title: 'Krikbuzz Live Demo Match',
+          title: 'India vs Australia',
           teamA: activeScorecard.battingTeam,
           teamB: activeScorecard.bowlingTeam,
           status: 'live',
@@ -372,377 +480,195 @@ export function App() {
       : null);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="sticky top-0 z-20 border-b border-slate-800/80 bg-slate-900/90 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500 font-black text-slate-950">
-              K
-            </div>
-            <div>
-              <h1 className="text-sm font-bold tracking-tight">Krikbuzz Live</h1>
-              <p className="text-[11px] text-slate-400">Real-time Match Centre</p>
-            </div>
-            <div className="ml-1">
-              <ConnectionBadge state={displayConnectionState} />
-            </div>
-          </div>
+    <div className="min-h-screen bg-background text-foreground">
+      <Header
+        connectionState={displayConnectionState}
+        user={user}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        wicketAlertsEnabled={wicketAlertsEnabled}
+        notificationPermission={notificationPermission}
+        onToggleWicketAlerts={() => void handleToggleWicketAlerts()}
+        simulating={simulating}
+        isOnline={isOnline}
+        canSimulate={Boolean(fallbackMatch)}
+        onSimulateBall={(override) => void handleSimulateBall(override)}
+        onNavigate={navigate}
+      />
 
-          <div className="flex items-center gap-2">
-            {user?.role === 'admin' && fallbackMatch && (
-              <button
-                type="button"
-                disabled={simulating || !isOnline}
-                onClick={() => void handleSimulateBall()}
-                className="rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:opacity-60"
-              >
-                {simulating ? 'Simulating...' : 'Simulate Ball'}
-              </button>
-            )}
-
-            {user ? (
-              <div className="flex items-center gap-2">
-                <div className="flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/80 px-3 py-1 text-xs">
-                  <span className="max-w-[110px] truncate font-semibold text-slate-100">
-                    {user.name}
-                  </span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
-                      user.role === 'admin'
-                        ? 'bg-amber-500/25 text-amber-300'
-                        : 'bg-emerald-500/20 text-emerald-300'
-                    }`}
-                  >
-                    {user.role}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-slate-300 transition hover:bg-slate-800 hover:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                >
-                  Logout
-                </button>
+      {route === 'login' || route === 'signup' ? (
+        <AuthPage
+          initialMode={route === 'signup' ? 'signup' : 'login'}
+          match={fallbackMatch}
+          scorecard={activeScorecard}
+          onModeChange={(next) => navigate(next, { replace: true })}
+          onSuccess={handleAuthSuccess}
+          onBack={() => navigate('match')}
+        />
+      ) : route === 'profile' && user ? (
+        <ProfilePage
+          user={user}
+          leaderboard={leaderboard}
+          theme={theme}
+          onSetTheme={setTheme}
+          onLogout={handleLogout}
+          onBack={() => navigate('match')}
+        />
+      ) : route === 'signed-out' ? (
+        <SignedOutPage
+          scorecard={activeScorecard}
+          onGoToMatch={() => navigate('match')}
+          onSignIn={() => navigate('login')}
+        />
+      ) : (
+        <main className="mx-auto max-w-5xl space-y-5 px-4 py-5 pb-12">
+          {!isOnline && (
+            <Alert role="status" aria-live="polite" variant="warning" className="items-center">
+              <div className="flex items-center gap-2 font-semibold">
+                <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>You're offline — showing last saved scorecard</span>
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setAuthModalOpen(true)}
-                className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400"
-              >
-                Log in / Sign up
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-5xl space-y-5 px-4 py-5">
-        {!isOnline && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/50 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-100"
-          >
-            <div className="flex items-center gap-2 font-semibold">
-              <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden="true" />
-              <span>Offline - showing last synced scorecard</span>
-            </div>
-            {lastSyncedAt && (
-              <span className="tabular-nums text-amber-200/80">
-                Last synced at {formatSyncTime(lastSyncedAt)}
-              </span>
-            )}
-          </div>
-        )}
-
-        {toast && (
-          <div
-            role={toast.kind === 'error' ? 'alert' : 'status'}
-            className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs ${
-              toast.kind === 'error'
-                ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
-                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
-            }`}
-          >
-            <span>{toast.text}</span>
-            <button
-              type="button"
-              onClick={() => setToast(null)}
-              aria-label="Dismiss message"
-              className="rounded px-1.5 py-0.5 font-semibold opacity-80 hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-slate-400"
-            >
-              ×
-            </button>
-          </div>
-        )}
-
-        {loading && <ScorecardSkeleton />}
-
-        {error && !loading && !activeScorecard && (
-          <div
-            role="alert"
-            className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-6 text-sm text-rose-200"
-          >
-            <p className="font-semibold">Unable to connect to Krikbuzz API</p>
-            <p className="mt-1 text-rose-300/90">{error}</p>
-          </div>
-        )}
-
-        {fallbackMatch && activeScorecard && !loading && (
-          <>
-            <section
-              aria-live="polite"
-              aria-atomic="false"
-              className="rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/40 p-5 shadow-xl"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                <span className="font-medium text-slate-300">{fallbackMatch.title}</span>
-                <span className="tabular-nums">
-                  {fallbackMatch.oversPerInnings} overs / innings
-                  {latestBall
-                    ? ` · Cycle #${latestBall.cycleId} · Inn ${latestBall.innings}`
-                    : ''}
+              {lastSyncedAt && (
+                <span className="shrink-0 tabular-nums opacity-85">
+                  Saved {formatTime(lastSyncedAt)}
                 </span>
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
-                <div>
-                  <div className="flex items-baseline gap-2.5">
-                    <span className="text-lg font-bold text-emerald-400">
-                      {activeScorecard.battingTeam}
-                    </span>
-                    <span className="text-4xl font-extrabold tabular-nums tracking-tight sm:text-5xl">
-                      {activeScorecard.runs}/{activeScorecard.wickets}
-                    </span>
-                    <span className="text-base font-medium tabular-nums text-slate-300">
-                      ({activeScorecard.overs} ov)
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-400">
-                    vs{' '}
-                    <span className="font-semibold text-slate-200">
-                      {activeScorecard.bowlingTeam}
-                    </span>
-                    {activeScorecard.target !== null && (
-                      <span className="ml-2 tabular-nums text-amber-300">
-                        · Target {activeScorecard.target} (need{' '}
-                        {Math.max(0, activeScorecard.target - activeScorecard.runs)} runs)
-                      </span>
-                    )}
-                  </p>
-                </div>
-
-                <div className="text-right">
-                  <p className="text-[11px] uppercase tracking-wider text-slate-400">Run Rate</p>
-                  <p className="text-2xl font-bold tabular-nums text-slate-100">
-                    {activeScorecard.runRate.toFixed(2)}
-                  </p>
-                </div>
-              </div>
-
-              {recentStrip.length > 0 && (
-                <div className="mt-5 border-t border-slate-800/80 pt-3">
-                  <p className="mb-2 text-[11px] uppercase tracking-wider text-slate-400">
-                    Recent Deliveries
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {recentStrip.map((ball) => {
-                      const badge = getBallBadge(ball);
-                      return (
-                        <span
-                          key={ball.seq}
-                          title={`${ball.over}.${ball.ballInOver} ${ball.commentary}`}
-                          className={`inline-flex h-8 min-w-8 items-center justify-center rounded-full px-2 text-xs font-bold tabular-nums ${badge.className}`}
-                        >
-                          {badge.label}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
               )}
-            </section>
+            </Alert>
+          )}
 
-            {/* Mobile Tabs */}
-            <div className="grid grid-cols-4 gap-1 rounded-xl border border-slate-800 bg-slate-900 p-1 lg:hidden">
-              {(
-                [
-                  { id: 'feed', label: 'Feed' },
-                  { id: 'predict', label: 'Predict' },
-                  { id: 'chat', label: 'Chat' },
-                  { id: 'ask', label: 'Ask AI' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => handleSelectMobileTab(tab.id)}
-                  className={`rounded-lg py-2 text-xs font-bold transition focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
-                    mobileTab === tab.id
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'text-slate-400 hover:text-slate-100'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="grid gap-5 lg:grid-cols-12">
-              <section
-                className={`space-y-3 lg:col-span-7 ${mobileTab === 'feed' ? 'block' : 'hidden lg:block'}`}
+          {toast && (
+            <Alert
+              role={toast.kind === 'error' ? 'alert' : 'status'}
+              variant={toast.kind === 'error' ? 'destructive' : 'success'}
+              className="items-center"
+            >
+              <span className="font-medium">{toast.text}</span>
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                aria-label="Dismiss message"
+                className="rounded p-0.5 opacity-75 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                {inningsSummaries.length > 0 && (
-                  <div className="space-y-3">
-                    {inningsSummaries.map((item) => (
-                      <div
-                        key={item.innings}
-                        className="rounded-2xl border border-amber-500/40 bg-gradient-to-br from-amber-950/35 via-slate-900 to-slate-900 p-4 shadow-lg"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                            Innings {item.innings} Summary
-                          </span>
-                          <span className="text-[11px] font-semibold text-slate-400">
-                            AI Highlights
-                          </span>
-                        </div>
-                        <p className="mt-2.5 text-sm font-semibold leading-snug text-slate-100">
-                          {item.summary}
-                        </p>
-                        <ul className="mt-3 space-y-1.5 text-xs text-slate-300">
-                          {item.highlights.map((highlight, idx) => (
-                            <li key={idx} className="flex gap-2">
-                              <span className="mt-0.5 font-bold text-amber-400">•</span>
-                              <span>{highlight}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </Alert>
+          )}
 
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
-                    Ball-by-Ball Feed
-                  </h2>
-                  <span className="text-xs tabular-nums text-slate-500">
-                    {balls.length} {balls.length === 1 ? 'delivery' : 'deliveries'}
-                  </span>
-                </div>
+          {loading && <ScorecardSkeleton />}
 
-                {recentFeed.length === 0 ? (
-                  <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-center text-sm text-slate-400">
-                    Waiting for the first delivery...
-                  </div>
-                ) : (
-                  <ul className="space-y-2.5">
-                    {recentFeed.map((ball) => {
-                      const badge = getBallBadge(ball);
-                      const isUpdated = updatedCommentarySeq === ball.seq;
-                      return (
-                        <li
-                          key={ball.seq}
-                          className={`flex gap-3 rounded-xl border p-3.5 transition-colors duration-500 ${
-                            isUpdated
-                              ? 'border-emerald-500/60 bg-emerald-950/25'
-                              : 'border-slate-800/90 bg-slate-900/70 hover:border-slate-700'
-                          }`}
-                        >
-                          <div className="flex flex-col items-center gap-1 pt-0.5">
-                            <span className="text-xs font-semibold tabular-nums text-slate-400">
-                              {ball.scoreAfter.overs}
-                            </span>
-                            <span
-                              className={`inline-flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-xs font-bold tabular-nums ${badge.className}`}
-                            >
-                              {badge.label}
-                            </span>
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                              <span>
-                                <strong className="text-slate-200">{ball.bowler}</strong> to{' '}
-                                <strong className="text-slate-200">{ball.batter}</strong>
-                              </span>
-                              <span className="tabular-nums text-slate-500">
-                                {ball.scoreAfter.runs}/{ball.scoreAfter.wickets} · seq #{ball.seq}
-                              </span>
-                            </div>
-                            <p className="mt-1 text-sm leading-relaxed text-slate-200 transition-opacity duration-300">
-                              {ball.commentary}
-                            </p>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
+          {error && !loading && !activeScorecard && (
+            <Alert role="alert" variant="destructive" className="flex-col items-start gap-1 p-5">
+              <p className="text-sm font-semibold">Couldn't load the live match</p>
+              <p className="text-xs opacity-90">{error}</p>
+            </Alert>
+          )}
 
-              <aside
-                className={`space-y-3 lg:col-span-5 ${mobileTab !== 'feed' ? 'block' : 'hidden lg:block'}`}
-              >
-                {/* Desktop Side Tabs */}
-                <div className="hidden grid-cols-3 gap-1 rounded-xl border border-slate-800 bg-slate-900 p-1 lg:grid">
+          {fallbackMatch && activeScorecard && !loading && (
+            <>
+              <div ref={heroSentinelRef}>
+                <ScoreboardCard
+                  match={fallbackMatch}
+                  scorecard={activeScorecard}
+                  latestBall={latestBall}
+                  recentStrip={recentStrip}
+                  innings1Stats={cycleStats.innings1}
+                  innings2Stats={cycleStats.innings2}
+                  showCompactBar={showCompactBar}
+                />
+              </div>
+
+              {/* Mobile Segmented Tabs */}
+              <div className="lg:hidden">
+                <TabsList className="grid-cols-4">
                   {(
                     [
+                      { id: 'feed', label: 'Live' },
                       { id: 'predict', label: 'Predict' },
-                      { id: 'chat', label: 'Fan Chat' },
-                      { id: 'ask', label: 'Ask Match' },
+                      { id: 'chat', label: 'Chat' },
+                      { id: 'ask', label: 'Ask' },
                     ] as const
                   ).map((tab) => (
-                    <button
+                    <TabsTrigger
                       key={tab.id}
-                      type="button"
-                      onClick={() => setSideTab(tab.id)}
-                      className={`rounded-lg py-1.5 text-xs font-bold transition focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
-                        sideTab === tab.id
-                          ? 'bg-emerald-500 text-slate-950'
-                          : 'text-slate-400 hover:text-slate-100'
-                      }`}
+                      active={mobileTab === tab.id}
+                      onClick={() => handleSelectMobileTab(tab.id)}
                     >
                       {tab.label}
-                    </button>
+                    </TabsTrigger>
                   ))}
+                </TabsList>
+              </div>
+
+              {/* Broadcast Split Grid */}
+              <div className="grid gap-5 lg:grid-cols-12">
+                <div className={mobileTab === 'feed' ? 'lg:col-span-7' : 'hidden lg:col-span-7 lg:block'}>
+                  <BallFeed
+                    match={fallbackMatch}
+                    balls={balls}
+                    activeCycleId={activeCycleId ?? fallbackMatch.cycleId}
+                    inningsSummaries={inningsSummaries}
+                    updatedCommentarySeq={updatedCommentarySeq}
+                    innings1Stats={cycleStats.innings1}
+                    innings2Stats={cycleStats.innings2}
+                  />
                 </div>
 
-                {sideTab === 'predict' && (
-                  <PredictTab
-                    match={fallbackMatch}
-                    latestBall={latestBall}
-                    scorecard={activeScorecard}
-                    leaderboard={leaderboard}
-                    user={user}
-                    token={token}
-                    onRequireAuth={() => setAuthModalOpen(true)}
-                  />
-                )}
+                <aside
+                  className={
+                    mobileTab !== 'feed'
+                      ? 'space-y-3 lg:col-span-5'
+                      : 'hidden space-y-3 lg:col-span-5 lg:block'
+                  }
+                >
+                  <div className="hidden lg:block">
+                    <TabsList className="grid-cols-3">
+                      {(
+                        [
+                          { id: 'predict', label: 'Predict' },
+                          { id: 'chat', label: 'Crowd Chat' },
+                          { id: 'ask', label: 'Match Q&A' },
+                        ] as const
+                      ).map((tab) => (
+                        <TabsTrigger
+                          key={tab.id}
+                          active={sideTab === tab.id}
+                          onClick={() => setSideTab(tab.id)}
+                        >
+                          {tab.label}
+                        </TabsTrigger>
+                      ))}
+                    </TabsList>
+                  </div>
 
-                {sideTab === 'chat' && (
-                  <ChatTab
-                    matchId={fallbackMatch.id}
-                    messages={chatMessages}
-                    user={user}
-                    token={token}
-                    onRequireAuth={() => setAuthModalOpen(true)}
-                  />
-                )}
+                  {sideTab === 'predict' && (
+                    <PredictTab
+                      match={fallbackMatch}
+                      latestBall={latestBall}
+                      scorecard={activeScorecard}
+                      leaderboard={leaderboard}
+                      user={user}
+                      token={token}
+                      onRequireAuth={() => navigate('login')}
+                    />
+                  )}
 
-                {sideTab === 'ask' && <AskTab matchId={fallbackMatch.id} token={token} />}
-              </aside>
-            </div>
-          </>
-        )}
-      </main>
+                  {sideTab === 'chat' && (
+                    <ChatTab
+                      matchId={fallbackMatch.id}
+                      messages={chatMessages}
+                      user={user}
+                      token={token}
+                      onRequireAuth={() => navigate('login')}
+                    />
+                  )}
 
-      <AuthModal
-        open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        onSuccess={handleAuthSuccess}
-      />
+                  {sideTab === 'ask' && <AskTab matchId={fallbackMatch.id} token={token} />}
+                </aside>
+              </div>
+            </>
+          )}
+        </main>
+      )}
     </div>
   );
 }

@@ -3,16 +3,29 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0f172a" />
+    <meta name="theme-color" content="#f5f7f6" />
     <meta
       name="description"
-      content="Real-time cricket scorecard, over predictions, AI commentary, moderated fan chat, and grounded match Q&A."
+      content="Live cricket scores, over-by-over predictions, crowd chat, and instant match stats."
     />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" href="/pwa-192x192.png" />
     <title>Krikbuzz Live</title>
+    <script>
+      (function () {
+        try {
+          var saved = window.localStorage.getItem('krikbuzz_theme');
+          var theme = saved === 'dark' || saved === 'light' ? saved : 'light';
+          if (theme === 'dark') {
+            document.documentElement.classList.add('dark');
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#09090b');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-slate-950 text-slate-100 antialiased">
+  <body class="bg-background text-foreground antialiased selection:bg-primary/20 selection:text-foreground">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

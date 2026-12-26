@@ -13,6 +13,11 @@ import {
   type MatchStatsSnapshot,
 } from '../src/ai/ask.js';
 import {
+  buildDeterministicSummary,
+  buildFocusedInningsPayload,
+  isSummaryGrounded,
+} from '../src/ai/summary.js';
+import {
   applyDelivery,
   buildCommentaryTemplate,
   buildScorecard,
@@ -432,5 +437,158 @@ describe('ask the match response scoping', () => {
     expect(answerFromSnapshotFallback(sampleSnapshot, 'What is the capital of France?')).toBe(
       ASK_OUT_OF_SCOPE,
     );
+  });
+});
+
+describe('G2 innings summary precision and grounding', () => {
+  const baseInnings1: MatchStatsSnapshot = {
+    match: {
+      id: 'demo',
+      title: 'India vs Australia (Live Demo)',
+      teamA: 'IND',
+      teamB: 'AUS',
+      status: 'innings_break',
+      oversPerInnings: 2,
+      cycleId: 1,
+      currentInnings: 1,
+      target: null,
+    },
+    innings: [
+      {
+        innings: 1,
+        battingTeam: 'IND',
+        bowlingTeam: 'AUS',
+        runs: 24,
+        wickets: 0,
+        legalBalls: 12,
+        overs: '2.0',
+        runRate: 12,
+        extras: { wide: 1, noball: 0, bye: 0, legbye: 0, total: 1 },
+        overTotals: [
+          { over: 1, runs: 9 },
+          { over: 2, runs: 15 },
+        ],
+      },
+    ],
+    batters: [
+      {
+        name: 'V. Kohli',
+        innings: 1,
+        runs: 18,
+        ballsFaced: 8,
+        fours: 2,
+        sixes: 1,
+        strikeRate: 225,
+        isOut: false,
+      },
+    ],
+    bowlers: [
+      {
+        name: 'M. Starc',
+        innings: 1,
+        legalBalls: 6,
+        overs: '1.0',
+        runsConceded: 9,
+        wickets: 0,
+        economy: 9,
+      },
+    ],
+    leaders: {
+      topScorer: {
+        name: 'V. Kohli',
+        innings: 1,
+        runs: 18,
+        ballsFaced: 8,
+        fours: 2,
+        sixes: 1,
+        strikeRate: 225,
+        isOut: false,
+      },
+      topWicketTaker: {
+        name: 'M. Starc',
+        innings: 1,
+        legalBalls: 6,
+        overs: '1.0',
+        runsConceded: 9,
+        wickets: 0,
+        economy: 9,
+      },
+      mostSixes: null,
+      bestEconomy: null,
+    },
+  };
+
+  it('builds precise innings 1 summary with target, peak over, not-out marker, and 0-wicket economy wording', () => {
+    const res = buildDeterministicSummary(baseInnings1, 1);
+    expect(res.summary).toBe(
+      'IND finished Innings 1 at 24/0 in 2.0 overs (RR 12.00). Target set for AUS: 25.',
+    );
+    expect(res.highlights[0]).toContain('peaking in Over 2 with 15 runs');
+    expect(res.highlights[0]).toContain('1 extra');
+    expect(res.highlights[1]).toContain('V. Kohli scored 18* off 8 balls');
+    expect(res.highlights[1]).toContain('2 fours, 1 six, SR 225.00');
+    expect(res.highlights[2]).toContain('Best economy: M. Starc conceded 9 runs in 1.0 over');
+    expect(res.highlights[2]).toContain('with no wickets');
+  });
+
+  it('reports exact tie, chase win margin, and defend win margin in innings 2', () => {
+    const makeInnings2 = (runs: number, wickets: number, legalBalls: number): MatchStatsSnapshot => ({
+      ...baseInnings1,
+      match: { ...baseInnings1.match, status: 'completed', currentInnings: 2, target: 25 },
+      innings: [
+        ...baseInnings1.innings,
+        {
+          innings: 2,
+          battingTeam: 'AUS',
+          bowlingTeam: 'IND',
+          runs,
+          wickets,
+          legalBalls,
+          overs: `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`,
+          runRate: Number(((runs / legalBalls) * 6).toFixed(2)),
+          extras: { wide: 0, noball: 0, bye: 0, legbye: 0, total: 0 },
+          overTotals: [{ over: 1, runs }],
+        },
+      ],
+    });
+
+    const tie = buildDeterministicSummary(makeInnings2(24, 3, 12), 2);
+    expect(tie.summary).toContain('Match tied at 24 runs apiece!');
+
+    const chase = buildDeterministicSummary(makeInnings2(26, 2, 10), 2);
+    expect(chase.summary).toContain('AUS won by 8 wickets with 2 balls left, chasing 25.');
+
+    const defend = buildDeterministicSummary(makeInnings2(20, 4, 12), 2);
+    expect(defend.summary).toContain('IND won by 4 runs, defending 24.');
+  });
+
+  it('accepts grounded LLM summaries and rejects hallucinated numbers or missing score', () => {
+    const payload = buildFocusedInningsPayload(baseInnings1, 1);
+
+    const grounded = {
+      summary: 'IND reached 24/0 in 2.0 overs (RR 12.00), setting AUS a target of 25.',
+      highlights: [
+        'IND scored 24/0 with 1 extra and 15 runs in Over 2.',
+        'V. Kohli hit 18 off 8 balls with 2 fours and 1 six.',
+        'M. Starc conceded 9 runs in 1.0 over (Econ 9.00).',
+      ] as [string, string, string],
+    };
+    expect(isSummaryGrounded(grounded, payload)).toBe(true);
+
+    const hallucinated = {
+      ...grounded,
+      highlights: [
+        'IND smashed 42 runs in the powerplay.',
+        grounded.highlights[1],
+        grounded.highlights[2],
+      ] as [string, string, string],
+    };
+    expect(isSummaryGrounded(hallucinated, payload)).toBe(false);
+
+    const wrongScore = {
+      ...grounded,
+      summary: 'IND reached 28/1 in 2.0 overs.',
+    };
+    expect(isSummaryGrounded(wrongScore, payload)).toBe(false);
   });
 });

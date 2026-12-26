@@ -1,6 +1,6 @@
-import type { Ball, LeaderboardEntry, MatchSummary, Scorecard } from '@krikbuzz/shared';
+import type { Ball, InningsSummary, LeaderboardEntry, MatchSummary, Scorecard } from '@krikbuzz/shared';
 
-export const OFFLINE_CACHE_KEY = 'krikbuzz_offline_cache_demo';
+const OFFLINE_CACHE_KEY = 'krikbuzz_offline_cache_demo';
 const MAX_CACHED_BALLS = 30;
 
 export interface OfflineScorecardCache {
@@ -8,6 +8,7 @@ export interface OfflineScorecardCache {
   scorecard: Scorecard | null;
   balls: Ball[];
   leaderboard: LeaderboardEntry[];
+  inningsSummaries: InningsSummary[];
   savedAt: string;
 }
 
@@ -19,6 +20,7 @@ export function readOfflineCache(): OfflineScorecardCache | null {
     if (!parsed || typeof parsed !== 'object') return null;
     const balls = Array.isArray(parsed.balls) ? parsed.balls.slice(-MAX_CACHED_BALLS) : [];
     const leaderboard = Array.isArray(parsed.leaderboard) ? parsed.leaderboard : [];
+    const inningsSummaries = Array.isArray(parsed.inningsSummaries) ? parsed.inningsSummaries : [];
     const scorecard = parsed.scorecard ?? parsed.match?.scorecard ?? null;
     if (!scorecard && balls.length === 0 && leaderboard.length === 0) {
       return null;
@@ -28,6 +30,7 @@ export function readOfflineCache(): OfflineScorecardCache | null {
       scorecard,
       balls,
       leaderboard,
+      inningsSummaries,
       savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : new Date().toISOString(),
     };
   } catch {
@@ -40,6 +43,7 @@ export function writeOfflineCache(snapshot: {
   scorecard: Scorecard | null;
   balls: Ball[];
   leaderboard: LeaderboardEntry[];
+  inningsSummaries?: InningsSummary[];
 }): void {
   try {
     const payload: OfflineScorecardCache = {
@@ -47,6 +51,7 @@ export function writeOfflineCache(snapshot: {
       scorecard: snapshot.scorecard,
       balls: snapshot.balls.slice(-MAX_CACHED_BALLS),
       leaderboard: snapshot.leaderboard,
+      inningsSummaries: snapshot.inningsSummaries ?? [],
       savedAt: new Date().toISOString(),
     };
     window.localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(payload));

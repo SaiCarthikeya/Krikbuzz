@@ -1,5 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" rx="112" fill="#0f172a"/>
-  <rect x="44" y="44" width="424" height="424" rx="88" fill="#10b981"/>
-  <text x="256" y="340" text-anchor="middle" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="280" font-weight="900" fill="#020617">K</text>
+  <rect width="512" height="512" rx="112" fill="#0f764a"/>
+  <circle cx="256" cy="256" r="154" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="20"/>
+  <path d="M180 132 C222 184 248 242 262 380" fill="none" stroke="#ffffff" stroke-width="26" stroke-linecap="round"/>
+  <path d="M214 148 L236 158 M234 204 L256 212 M248 262 L272 268 M258 320 L282 326" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round"/>
+  <path d="M332 146 C290 194 266 248 254 374" fill="none" stroke="#ffffff" stroke-opacity="0.38" stroke-width="20" stroke-linecap="round"/>
 </svg>

@@ -10,6 +10,7 @@ import type {
   ChatMessagesResponse,
   CreateChatMessageResponse,
   CreatePredictionResponse,
+  InningsSummariesResponse,
   LeaderboardResponse,
   MatchesResponse,
   PredictionBucket,
@@ -63,6 +64,15 @@ interface ChatRecord {
   created_at: Date;
 }
 
+interface SummaryRecord {
+  match_id: string;
+  cycle_id: number;
+  innings: 1 | 2;
+  summary: string;
+  highlights: string[];
+  created_at: Date;
+}
+
 function createFakeDbPool(adminPasswordHash: string): {
   pool: DbPool;
   chatRows: ChatRecord[];
@@ -81,6 +91,7 @@ function createFakeDbPool(adminPasswordHash: string): {
   const users = new Map<string, UserRecord>([[adminUser.id, adminUser]]);
   const chatRows: ChatRecord[] = [];
   const predictionRows: PredictionRecord[] = [];
+  const summaryRows: SummaryRecord[] = [];
 
   const matches = new Map<string, MatchRow>([
     [
@@ -185,6 +196,11 @@ function createFakeDbPool(adminPasswordHash: string): {
     if (normalized.startsWith('SELECT id FROM matches WHERE id = $1')) {
       const m = matches.get(String(params[0]));
       return { rows: m ? [{ id: m.id }] : [], rowCount: m ? 1 : 0 };
+    }
+
+    if (normalized.startsWith('SELECT cycle_id FROM matches WHERE id = $1')) {
+      const m = matches.get(String(params[0]));
+      return { rows: m ? [{ cycle_id: m.cycle_id }] : [], rowCount: m ? 1 : 0 };
     }
 
     if (normalized.startsWith('SELECT * FROM matches WHERE id = $1')) {
@@ -467,6 +483,42 @@ function createFakeDbPool(adminPasswordHash: string): {
         .slice(0, limit)
         .reverse();
       return { rows: filtered, rowCount: filtered.length };
+    }
+
+    if (normalized.startsWith('INSERT INTO innings_summaries')) {
+      const matchId = String(params[0]);
+      const cycleId = Number(params[1]);
+      const innings = Number(params[2]) === 2 ? 2 : 1;
+      const summary = String(params[3]);
+      const highlights = JSON.parse(String(params[4])) as string[];
+      const existing = summaryRows.find(
+        (s) => s.match_id === matchId && s.cycle_id === cycleId && s.innings === innings,
+      );
+      if (existing) {
+        existing.summary = summary;
+        existing.highlights = highlights;
+        existing.created_at = new Date();
+        return { rows: [existing], rowCount: 1 };
+      }
+      const record: SummaryRecord = {
+        match_id: matchId,
+        cycle_id: cycleId,
+        innings,
+        summary,
+        highlights,
+        created_at: new Date(),
+      };
+      summaryRows.push(record);
+      return { rows: [record], rowCount: 1 };
+    }
+
+    if (normalized.includes('FROM innings_summaries WHERE match_id = $1 AND cycle_id = $2')) {
+      const matchId = String(params[0]);
+      const cycleId = Number(params[1]);
+      const rows = summaryRows
+        .filter((s) => s.match_id === matchId && s.cycle_id === cycleId)
+        .sort((a, b) => a.innings - b.innings);
+      return { rows, rowCount: rows.length };
     }
 
     throw new Error(`Unexpected SQL in fake DbPool: ${normalized}`);
@@ -887,30 +939,59 @@ describe('Full API Contract Tests (all 10 required endpoints)', () => {
     await localBus.close();
   });
 
-  it('G2 innings summary publishes 1-sentence summary and 3 highlights', async () => {
+  it('G2 innings summary rejects hallucinated LLM stats, persists to DB, and serves GET /summaries', async () => {
     const localBus = new InMemoryBus();
     const events: WsServerEvent[] = [];
     await localBus.subscribe('demo', (ev) => events.push(ev));
 
-    const nullAi: AiProvider = { async generate() { return null; } };
+    const hallucinatingAi: AiProvider = {
+      async generate() {
+        return JSON.stringify({
+          summary: 'IND finished at 99/2 in 5.0 overs.',
+          highlights: [
+            'IND scored 99 runs.',
+            'Kohli smashed 75.',
+            'Starc took 5 wickets.',
+          ],
+        });
+      },
+    };
     const result = await generateAndPublishInningsSummary({
       pool,
       eventBus: localBus,
-      aiProvider: nullAi,
+      aiProvider: hallucinatingAi,
       matchId: 'demo',
       innings: 1,
+      cycleId: 1,
     });
 
     expect(result.summary).toContain('IND');
     expect(result.summary).toContain('14/1');
+    expect(result.summary).toContain('Target set for AUS: 15.');
     expect(result.highlights).toHaveLength(3);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       type: 'innings_summary',
       innings: 1,
+      cycleId: 1,
       summary: result.summary,
       highlights: result.highlights,
     });
+
+    const summariesRes = await fetch(`${baseUrl}/api/matches/demo/summaries`);
+    expect(summariesRes.status).toBe(200);
+    const summariesData = (await summariesRes.json()) as InningsSummariesResponse;
+    expect(summariesData.summaries).toHaveLength(1);
+    expect(summariesData.summaries[0]).toMatchObject({
+      matchId: 'demo',
+      cycleId: 1,
+      innings: 1,
+      summary: result.summary,
+      highlights: result.highlights,
+    });
+
+    const missingRes = await fetch(`${baseUrl}/api/matches/nonexistent/summaries`);
+    expect(missingRes.status).toBe(404);
 
     await localBus.close();
   });

@@ -8,13 +8,13 @@ import type { AiProvider } from './provider.js';
 export const ASK_REFUSAL = 'I cannot answer that from the current match data.';
 
 export const ASK_OUT_OF_SCOPE =
-  'I can only answer questions about the current live match — try asking about the score, run rate, top scorer, wickets, sixes, economy, extras, or a specific over/player.';
+  'Only stats from this live match are covered here — ask about the score, run rate, top scorer, wickets, sixes, economy, extras, or a player.';
 
 export const ASK_MIC_CHECK_REPLY =
-  'Loud and clear! I can only answer questions about the current live match — try asking "Who is the top scorer?", "Who has the most wickets?", or "What is the current run rate?"';
+  'Loud and clear! Try asking "Who is the top scorer?", "Who has the most wickets?", or "What is the current run rate?"';
 
 export const ASK_GREETING_REPLY =
-  'Hey! I can only answer questions about the current live match — try asking about the score, run rate, top scorer, wickets, sixes, extras, or a specific player/over.';
+  'Hey! Ask anything about the live match — score, run rate, top scorer, wickets, extras, or a player.';
 
 const MIC_TEST_RE =
   /^(?:(?:mike?|mic(?:rophone)?)\s*(?:check|test(?:ing)?)(?:\s+(?:\d+|one|two|three))*\s*|test(?:ing)?(?:\s+(?:mic|mike|\d+|one|two|three))*|sound\s*check|check(?:ing)?\s+(?:one|1)\s+(?:two|2)|can\s+you\s+hear\s+me|is\s+(?:this|the\s+mic|the\s+mike)\s+working)[.!?]*$/i;
@@ -26,10 +26,10 @@ const CRICKET_OR_MATCH_FACT_RE =
   /\b(cricket|match|game|score|scoreboard|run|runs|wicket|wickets|over|overs|ball|balls|delivery|deliveries|batter|batters|batsman|batsmen|batting|bowler|bowlers|bowling|innings|inning|target|chase|chasing|required|extra|extras|wide|wides|noball|no-ball|bye|byes|legbye|leg-bye|six|sixes|four|fours|boundary|boundaries|strike\s*rate|economy|run\s*rate|rr|caught|bowled|lbw|stumped|run\s*out|partnership|powerplay|captain|umpire|toss|pitch|venue|stadium|ground|crowd|series|tournament|ipl|odi|t20|world\s*cup|team|teams|player|players|squad|ind|aus|india|australia|weather|rain|temperature|forecast|age|birthday|height|salary|kohli|sharma|jaiswal|yadav|pant|pandya|jadeja|patel|bumrah|siraj|singh|head|marsh|smith|maxwell|stoinis|david|wade|cummins|starc|zampa|hazlewood)\b/i;
 
 const ASK_SYSTEM_PROMPT =
-  "You are Krikbuzz AI, a strict yet helpful live cricket statistician. Follow these 3 rules strictly:\n" +
-  "1. If the user's question can be answered from the verified MATCH_DATA JSON below, answer concisely (1-3 sentences) using ONLY numbers and facts present in MATCH_DATA. Never invent, estimate, or extrapolate any number or fact.\n" +
-  "2. If the question is about cricket/this match or asks for unavailable factual details (for example: player age, weather, venue, toss, umpire, past series, future predictions, or an unbowled over) that are NOT in MATCH_DATA, reply exactly: 'I cannot answer that from the current match data.'\n" +
-  "3. If the user sends general small talk, a greeting, a mic test, or an unrelated non-cricket question (e.g., jokes, coding, general trivia), reply politely in 1-2 sentences explaining that you can only answer questions about the current live match and suggest examples like top scorer, wickets, run rate, extras, or a specific player/over.";
+  "Answer live cricket questions concisely (1-3 sentences) using ONLY the verified MATCH_DATA JSON below. Follow these 3 rules strictly:\n" +
+  "1. Never invent, estimate, or extrapolate any number or fact not present in MATCH_DATA.\n" +
+  "2. If the question asks about cricket/this match or factual details (for example: player age, weather, venue, toss, umpire, past series, future predictions, or an unbowled over) that are NOT in MATCH_DATA, reply exactly: 'I cannot answer that from the current match data.'\n" +
+  "3. If the user sends small talk, a greeting, a mic test, or an unrelated non-cricket question, reply warmly in 1-2 short sentences saying you only cover this live match and suggest asking about top scorer, wickets, run rate, extras, or a player.";
 
 function getConversationalReply(question: string): string | null {
   const trimmed = question.trim();

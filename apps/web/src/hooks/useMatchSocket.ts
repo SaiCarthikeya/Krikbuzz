@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type {
   Ball,
   ChatMessage,
+  InningsSummary,
   LeaderboardEntry,
   Scorecard,
   WsInningsSummaryEvent,
@@ -17,6 +18,8 @@ interface UseMatchSocketOptions {
   initialScorecard: Scorecard | null;
   initialLeaderboard: LeaderboardEntry[];
   initialChatMessages: ChatMessage[];
+  initialInningsSummaries?: InningsSummary[];
+  onLiveBall?: (ball: Ball) => void;
   enabled: boolean;
 }
 
@@ -28,7 +31,17 @@ interface UseMatchSocketResult {
   inningsSummaries: WsInningsSummaryEvent[];
   updatedCommentarySeq: number | null;
   connectionState: ConnectionState;
-  lastSeq: number;
+}
+
+function toSummaryEvent(item: InningsSummary): WsInningsSummaryEvent {
+  return {
+    type: 'innings_summary',
+    innings: item.innings,
+    cycleId: item.cycleId,
+    summary: item.summary,
+    highlights: [...item.highlights],
+    createdAt: item.createdAt,
+  };
 }
 
 export function useMatchSocket({
@@ -37,13 +50,17 @@ export function useMatchSocket({
   initialScorecard,
   initialLeaderboard,
   initialChatMessages,
+  initialInningsSummaries = [],
+  onLiveBall,
   enabled,
 }: UseMatchSocketOptions): UseMatchSocketResult {
   const [balls, setBalls] = useState<Ball[]>(initialBalls);
   const [scorecard, setScorecard] = useState<Scorecard | null>(initialScorecard);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(initialLeaderboard);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(initialChatMessages);
-  const [inningsSummaries, setInningsSummaries] = useState<WsInningsSummaryEvent[]>([]);
+  const [inningsSummaries, setInningsSummaries] = useState<WsInningsSummaryEvent[]>(() =>
+    initialInningsSummaries.map(toSummaryEvent),
+  );
   const [updatedCommentarySeq, setUpdatedCommentarySeq] = useState<number | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
 
@@ -53,10 +70,14 @@ export function useMatchSocket({
     initialBalls.length > 0 ? initialBalls[initialBalls.length - 1].cycleId : null,
   );
   const commentaryHighlightTimerRef = useRef<number | null>(null);
+  const onLiveBallRef = useRef<((ball: Ball) => void) | undefined>(onLiveBall);
   const lastSeqRef = useRef<number>(
     initialBalls.reduce((max, b) => Math.max(max, b.seq), 0),
   );
-  const [lastSeq, setLastSeq] = useState<number>(lastSeqRef.current);
+
+  useEffect(() => {
+    onLiveBallRef.current = onLiveBall;
+  }, [onLiveBall]);
 
   useEffect(() => {
     setBalls(initialBalls);
@@ -64,9 +85,7 @@ export function useMatchSocket({
     seenSeqsRef.current = new Set(initialBalls.map((b) => b.seq));
     activeCycleRef.current =
       initialBalls.length > 0 ? initialBalls[initialBalls.length - 1].cycleId : null;
-    const maxSeq = initialBalls.reduce((max, b) => Math.max(max, b.seq), 0);
-    lastSeqRef.current = maxSeq;
-    setLastSeq(maxSeq);
+    lastSeqRef.current = initialBalls.reduce((max, b) => Math.max(max, b.seq), 0);
   }, [matchId, initialBalls, initialScorecard]);
 
   useEffect(() => {
@@ -77,6 +96,10 @@ export function useMatchSocket({
     setChatMessages(initialChatMessages);
     seenChatIdsRef.current = new Set(initialChatMessages.map((m) => m.id));
   }, [matchId, initialChatMessages]);
+
+  useEffect(() => {
+    setInningsSummaries(initialInningsSummaries.map(toSummaryEvent));
+  }, [matchId, initialInningsSummaries]);
 
   useEffect(() => {
     if (!enabled || !matchId) return;
@@ -108,14 +131,16 @@ export function useMatchSocket({
             seenSeqsRef.current.add(msg.seq);
             if (msg.seq > lastSeqRef.current) {
               lastSeqRef.current = msg.seq;
-              setLastSeq(msg.seq);
             }
             if (activeCycleRef.current !== null && msg.ball.cycleId > activeCycleRef.current) {
-              setInningsSummaries([]);
+              setInningsSummaries((prev) =>
+                prev.filter((item) => item.cycleId !== undefined && item.cycleId >= msg.ball.cycleId),
+              );
             }
             activeCycleRef.current = msg.ball.cycleId;
             setBalls((prev) => [...prev, msg.ball].sort((a, b) => a.seq - b.seq));
             setScorecard(msg.scorecard);
+            onLiveBallRef.current?.(msg.ball);
           } else if (msg.type === 'commentary') {
             setBalls((prev) =>
               prev.map((b) =>
@@ -136,8 +161,21 @@ export function useMatchSocket({
           } else if (msg.type === 'leaderboard') {
             setLeaderboard(msg.leaderboard);
           } else if (msg.type === 'innings_summary') {
+            if (
+              msg.cycleId !== undefined &&
+              activeCycleRef.current !== null &&
+              msg.cycleId < activeCycleRef.current
+            ) {
+              return;
+            }
             setInningsSummaries((prev) => {
-              const filtered = prev.filter((item) => item.innings !== msg.innings);
+              const targetCycle = msg.cycleId;
+              const filtered = prev.filter((item) => {
+                if (targetCycle !== undefined && item.cycleId !== undefined && item.cycleId < targetCycle) {
+                  return false;
+                }
+                return item.innings !== msg.innings;
+              });
               return [...filtered, msg].sort((a, b) => a.innings - b.innings);
             });
           }
@@ -185,6 +223,5 @@ export function useMatchSocket({
     inningsSummaries,
     updatedCommentarySeq,
     connectionState,
-    lastSeq,
   };
 }

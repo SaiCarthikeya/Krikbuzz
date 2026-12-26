@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Lock, Medal, Target, Trophy } from 'lucide-react';
 import {
   PREDICTION_BUCKETS,
   type AuthUser,
@@ -9,6 +10,11 @@ import {
   type Scorecard,
 } from '@krikbuzz/shared';
 import { ApiError, submitPrediction } from '../lib/api';
+import { cn } from '../lib/utils';
+import { CricketStumpsArt, UserAvatar } from './CricketAssets';
+import { Alert } from './ui/alert';
+import { Badge } from './ui/badge';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 
 interface PredictTabProps {
   match: MatchSummary;
@@ -27,8 +33,8 @@ interface StoredPrediction {
 }
 
 function getBucketMeta(bucket: PredictionBucket): { label: string; sub: string } {
-  if (bucket === '0-5') return { label: '0-5', sub: 'Low over' };
-  if (bucket === '6-10') return { label: '6-10', sub: 'Par over' };
+  if (bucket === '0-5') return { label: '0-5', sub: 'Tight over' };
+  if (bucket === '6-10') return { label: '6-10', sub: 'Steady over' };
   return { label: '11+', sub: 'Big over' };
 }
 
@@ -113,7 +119,7 @@ export function PredictTab({
         innings: 2 as const,
         over: match.oversPerInnings,
         locked: true,
-        lockReason: 'Match finished. Predictions reopen when the next cycle starts.',
+        lockReason: 'Match wrapped — picks reopen when the next game starts.',
       };
     }
 
@@ -124,7 +130,7 @@ export function PredictTab({
         innings: latestBall.innings,
         over: match.oversPerInnings,
         locked: true,
-        lockReason: `Final over (Over ${match.oversPerInnings}) is already underway and locked.`,
+        lockReason: `Last over (Over ${match.oversPerInnings}) is already underway — picks are closed.`,
       };
     }
 
@@ -173,13 +179,13 @@ export function PredictTab({
       persistPredictions(match.id, user.id, updated);
       setFeedback({
         kind: 'success',
-        text: `Locked in "${bucket}" for Innings ${targetOver.innings}, Over ${targetOver.over}. Scored when the over ends!`,
+        text: `You picked ${bucket} for Over ${targetOver.over} (Inn ${targetOver.innings}). Points drop right after the over.`,
       });
     } catch (err) {
       if (err instanceof ApiError) {
         setFeedback({ kind: 'error', text: err.message });
       } else {
-        setFeedback({ kind: 'error', text: 'Failed to submit prediction. Please try again.' });
+        setFeedback({ kind: 'error', text: "Couldn't save your pick right now. Try again." });
       }
     } finally {
       setSubmittingBucket(null);
@@ -188,158 +194,175 @@ export function PredictTab({
 
   return (
     <div className="space-y-4">
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4 shadow-lg">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <Card>
+        <CardHeader>
           <div>
-            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-200">
-              Predict Next Over Runs
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Exact match <span className="font-semibold text-emerald-300">+10 pts</span> · Adjacent{' '}
-              <span className="font-semibold text-amber-300">+3 pts</span> · Opposite{' '}
-              <span className="font-semibold text-slate-400">0 pts</span>
-            </p>
+            <CardTitle className="flex items-center gap-1.5">
+              <Target className="h-4 w-4 text-primary" />
+              Call Over {targetOver.over}
+            </CardTitle>
+            <CardDescription>
+              Exact <strong className="text-primary">+10 pts</strong> · Adjacent{' '}
+              <strong className="text-amber-700 dark:text-amber-300">+3 pts</strong>
+            </CardDescription>
           </div>
-          <span
-            className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-              targetOver.locked
-                ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
-                : submitted
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-sky-500/40 bg-sky-500/15 text-sky-300'
-            }`}
+          <Badge
+            variant={
+              targetOver.locked ? 'destructive' : submitted ? 'default' : 'info'
+            }
           >
-            {targetOver.locked
-              ? 'LOCKED'
-              : submitted
-                ? 'SUBMITTED'
-                : `INN ${targetOver.innings} · OVER ${targetOver.over}`}
-          </span>
-        </div>
+            {targetOver.locked ? (
+              <>
+                <Lock className="h-3 w-3" /> Closed
+              </>
+            ) : submitted ? (
+              `Picked ${submitted.bucket}`
+            ) : (
+              `Inn ${targetOver.innings} · Open`
+            )}
+          </Badge>
+        </CardHeader>
 
-        {targetOver.locked ? (
-          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-xs text-slate-300">
-            {targetOver.lockReason}
+        <CardContent className="space-y-3">
+          {targetOver.locked ? (
+            <div className="rounded-xl border border-border bg-muted/50 px-3.5 py-4 text-center text-xs text-muted-foreground">
+              {targetOver.lockReason}
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2.5">
+              {PREDICTION_BUCKETS.map((bucket) => {
+                const meta = getBucketMeta(bucket);
+                const isSelected = submitted?.bucket === bucket;
+                const isDisabled = Boolean(submitted) || submittingBucket !== null;
+
+                return (
+                  <button
+                    key={bucket}
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => void handlePredict(bucket)}
+                    className={cn(
+                      'flex flex-col items-center justify-center rounded-xl border px-2 py-4 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      isSelected
+                        ? 'border-primary bg-primary/10 text-primary shadow-sm'
+                        : isDisabled
+                          ? 'cursor-not-allowed border-border bg-muted/40 text-muted-foreground/70'
+                          : 'border-border bg-background text-foreground hover:border-primary/60 hover:bg-primary/5',
+                    )}
+                  >
+                    <span className="text-xl font-extrabold tabular-nums">{meta.label}</span>
+                    <span className="mt-0.5 text-[11px] font-medium opacity-85">
+                      {submittingBucket === bucket
+                        ? 'Saving...'
+                        : isSelected
+                          ? 'Locked in'
+                          : meta.sub}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {!user && !targetOver.locked && (
+            <p className="text-center text-xs text-muted-foreground">
+              <button
+                type="button"
+                onClick={onRequireAuth}
+                className="font-semibold text-primary underline underline-offset-2 hover:text-primary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Sign in
+              </button>{' '}
+              to lock in your call.
+            </p>
+          )}
+
+          {feedback && (
+            <Alert variant={feedback.kind === 'success' ? 'success' : 'destructive'}>
+              <span>{feedback.text}</span>
+            </Alert>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="overflow-hidden">
+        <CardHeader>
+          <div>
+            <CardTitle className="flex items-center gap-1.5">
+              <Trophy className="h-4 w-4 text-amber-500" />
+              Standings
+            </CardTitle>
+            <CardDescription>Updates after every over</CardDescription>
           </div>
+          {leaderboard.length > 0 && (
+            <Badge variant="secondary" className="tabular-nums">
+              {leaderboard.length} {leaderboard.length === 1 ? 'fan' : 'fans'}
+            </Badge>
+          )}
+        </CardHeader>
+
+        {leaderboard.length === 0 ? (
+          <CardContent className="py-7 text-center">
+            <CricketStumpsArt className="mx-auto h-12 w-12" />
+            <p className="mt-2.5 text-xs font-semibold text-foreground">No picks yet</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Make a call above to claim the top spot.
+            </p>
+          </CardContent>
         ) : (
-          <div className="mt-4 grid grid-cols-3 gap-2.5">
-            {PREDICTION_BUCKETS.map((bucket) => {
-              const meta = getBucketMeta(bucket);
-              const isSelected = submitted?.bucket === bucket;
-              const isDisabled = Boolean(submitted) || submittingBucket !== null;
+          <div className="divide-y divide-border/70">
+            {leaderboard.map((entry) => {
+              const isMe = user?.id === entry.userId;
+              const pct =
+                entry.totalPredictions > 0
+                  ? Math.round((entry.correctPredictions / entry.totalPredictions) * 100)
+                  : 0;
+              const rankBadge =
+                entry.rank === 1
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : entry.rank === 2
+                    ? 'text-slate-500 dark:text-slate-300'
+                    : entry.rank === 3
+                      ? 'text-orange-700 dark:text-orange-400'
+                      : 'text-muted-foreground';
 
               return (
-                <button
-                  key={bucket}
-                  type="button"
-                  disabled={isDisabled}
-                  onClick={() => void handlePredict(bucket)}
-                  className={`flex flex-col items-center justify-center rounded-xl border px-2 py-4 transition focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
-                    isSelected
-                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                      : isDisabled
-                        ? 'cursor-not-allowed border-slate-800 bg-slate-950/50 text-slate-500'
-                        : 'border-slate-700 bg-slate-950 text-slate-100 hover:border-emerald-500 hover:bg-emerald-500/10'
-                  }`}
+                <div
+                  key={entry.userId}
+                  className={cn(
+                    'flex items-center justify-between gap-2 px-4 py-2.5 text-xs transition-colors',
+                    isMe ? 'bg-primary/[0.08]' : 'hover:bg-muted/30',
+                  )}
                 >
-                  <span className="text-xl font-extrabold tabular-nums">{meta.label}</span>
-                  <span className="mt-0.5 text-[11px] font-medium opacity-80">
-                    {submittingBucket === bucket ? 'Saving...' : isSelected ? 'Your pick' : meta.sub}
-                  </span>
-                </button>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className={cn('inline-flex w-5 shrink-0 items-center justify-center font-bold tabular-nums', rankBadge)}>
+                      {entry.rank <= 3 ? <Medal className="h-3.5 w-3.5" /> : entry.rank}
+                    </span>
+                    <UserAvatar name={entry.name} size="xs" />
+                    <span className="truncate font-medium text-foreground">
+                      {entry.name}
+                      {isMe && (
+                        <span className="ml-1.5 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-primary">
+                          You
+                        </span>
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-3">
+                    <span className="hidden tabular-nums text-muted-foreground sm:inline">
+                      {entry.correctPredictions}/{entry.totalPredictions} ({pct}%)
+                    </span>
+                    <span className="w-9 text-right text-sm font-extrabold tabular-nums text-primary">
+                      {entry.points}
+                    </span>
+                  </div>
+                </div>
               );
             })}
           </div>
         )}
-
-        {!user && !targetOver.locked && (
-          <p className="mt-3 text-center text-xs text-slate-400">
-            <button
-              type="button"
-              onClick={onRequireAuth}
-              className="font-semibold text-emerald-400 underline underline-offset-2 hover:text-emerald-300 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            >
-              Log in or sign up
-            </button>{' '}
-            to lock in your prediction.
-          </p>
-        )}
-
-        {feedback && (
-          <div
-            className={`mt-3 rounded-lg border px-3 py-2 text-xs ${
-              feedback.kind === 'success'
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
-                : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
-            }`}
-          >
-            {feedback.text}
-          </div>
-        )}
-      </section>
-
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4 shadow-lg">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-slate-200">
-            Live Leaderboard
-          </h2>
-          <span className="text-xs text-slate-500">
-            Updates after every over
-          </span>
-        </div>
-
-        {leaderboard.length === 0 ? (
-          <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/60 p-6 text-center text-xs text-slate-400">
-            No predictions yet. Be the first on the board!
-          </div>
-        ) : (
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
-                  <th className="py-2 pr-2 font-semibold">Rank</th>
-                  <th className="py-2 px-2 font-semibold">Fan</th>
-                  <th className="py-2 px-2 text-right font-semibold">Points</th>
-                  <th className="py-2 pl-2 text-right font-semibold">Accuracy</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {leaderboard.map((entry) => {
-                  const isMe = user?.id === entry.userId;
-                  const pct =
-                    entry.totalPredictions > 0
-                      ? Math.round((entry.correctPredictions / entry.totalPredictions) * 100)
-                      : 0;
-                  return (
-                    <tr
-                      key={entry.userId}
-                      className={isMe ? 'bg-emerald-500/10 text-emerald-100' : 'text-slate-200'}
-                    >
-                      <td className="py-2.5 pr-2 font-bold tabular-nums text-slate-300">
-                        #{entry.rank}
-                      </td>
-                      <td className="py-2.5 px-2 font-medium">
-                        {entry.name}
-                        {isMe && (
-                          <span className="ml-1.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-emerald-300">
-                            You
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-2 text-right font-extrabold tabular-nums text-emerald-400">
-                        {entry.points}
-                      </td>
-                      <td className="py-2.5 pl-2 text-right text-xs tabular-nums text-slate-400">
-                        {entry.correctPredictions}/{entry.totalPredictions} ({pct}%)
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      </Card>
     </div>
   );
 }

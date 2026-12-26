@@ -1,0 +1,37 @@
+import type { ButtonHTMLAttributes, HTMLAttributes } from 'react';
+import { cn } from '../../lib/utils';
+
+export function TabsList({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      role="tablist"
+      className={cn(
+        'inline-grid w-full items-center gap-1 rounded-xl border border-border bg-muted/70 p-1',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+interface TabsTriggerProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  active: boolean;
+}
+
+export function TabsTrigger({ active, className, type = 'button', ...props }: TabsTriggerProps) {
+  return (
+    <button
+      role="tab"
+      type={type}
+      aria-selected={active}
+      className={cn(
+        'inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        active
+          ? 'bg-card text-foreground shadow-sm'
+          : 'text-muted-foreground hover:text-foreground',
+        className,
+      )}
+      {...props}
+    />
+  );
+}

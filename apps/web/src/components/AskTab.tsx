@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Mic, MicOff, Search, Volume2, VolumeX, X } from 'lucide-react';
 import { ApiError, askMatch } from '../lib/api';
+import { cn } from '../lib/utils';
+import { Alert } from './ui/alert';
+import { Button } from './ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
+import { Input } from './ui/input';
+import { Skeleton } from './ui/skeleton';
 
 interface AskTabProps {
   matchId: string;
@@ -31,7 +38,6 @@ interface SpeechRecognitionEventLike {
 
 interface SpeechRecognitionErrorEventLike {
   readonly error?: string;
-  readonly message?: string;
 }
 
 function getVoiceErrorMessage(code: string): string | null {
@@ -40,17 +46,17 @@ function getVoiceErrorMessage(code: string): string | null {
       return null;
     case 'not-allowed':
     case 'service-not-allowed':
-      return 'Microphone permission denied. Please allow microphone access to use Voice Ask.';
+      return 'Microphone access is blocked. Allow it in your browser settings to use voice.';
     case 'no-speech':
-      return 'No speech detected. Tap the mic and try again.';
+      return "Didn't catch anything — tap the mic and try again.";
     case 'audio-capture':
-      return 'No microphone was found or it is being used by another app.';
+      return 'No microphone found, or another app is using it.';
     case 'network':
-      return 'Speech service could not be reached. Check your connection, or try Chrome/Edge (some browsers like Brave block the Web Speech API).';
+      return "Voice isn't connecting in this browser right now. Try Chrome or Edge, or type your question.";
     case 'language-not-supported':
-      return 'Your browser does not support English voice recognition. Please type your question.';
+      return 'Voice input is not available for English here. Type your question instead.';
     default:
-      return `Voice recognition failed (${code}). Please try typing your question.`;
+      return "Voice couldn't pick that up. Try typing your question.";
   }
 }
 
@@ -160,7 +166,7 @@ export function AskTab({ matchId, token }: AskTabProps) {
       setError(
         err instanceof ApiError
           ? err.message
-          : 'Failed to query match statistics. Please try again.',
+          : "Couldn't check the stats just now. Give it another shot.",
       );
     } finally {
       setLoading(false);
@@ -180,11 +186,11 @@ export function AskTab({ matchId, token }: AskTabProps) {
     setError(null);
 
     if (typeof window !== 'undefined' && !window.isSecureContext) {
-      setError('Voice Ask requires HTTPS (or localhost). Please open the app over HTTPS or type your question.');
+      setError('Voice needs HTTPS (or localhost). Open over HTTPS or type your question.');
       return;
     }
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setError('Voice Ask needs an internet connection for speech recognition. Please reconnect or type your question.');
+      setError('Voice needs an internet connection. Reconnect or type your question.');
       return;
     }
 
@@ -216,8 +222,7 @@ export function AskTab({ matchId, token }: AskTabProps) {
     };
 
     recognition.onerror = (event) => {
-      const code = event.error ?? 'unknown';
-      const message = getVoiceErrorMessage(code);
+      const message = getVoiceErrorMessage(event.error ?? 'unknown');
       if (message) {
         setError(message);
       }
@@ -242,7 +247,7 @@ export function AskTab({ matchId, token }: AskTabProps) {
     } catch {
       setListening(false);
       recognitionRef.current = null;
-      setError('Could not start voice recognition.');
+      setError("Couldn't start listening. Try again.");
     }
   };
 
@@ -266,224 +271,166 @@ export function AskTab({ matchId, token }: AskTabProps) {
   const latest = history[0] ?? null;
 
   return (
-    <section className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4 shadow-lg">
-      <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
+    <Card>
+      <CardHeader>
         <div>
-          <h2 className="text-sm font-bold uppercase tracking-wider text-slate-200">
-            Ask the Match
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-400">
-            Grounded strictly in verified live Postgres stats — never invents numbers.
-          </p>
+          <CardTitle className="flex items-center gap-1.5">
+            <Search className="h-4 w-4 text-primary" />
+            Match Q&A
+          </CardTitle>
+          <CardDescription>Live numbers straight from the scorecard</CardDescription>
         </div>
 
         {ttsSupported && (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon-sm"
             onClick={handleToggleSpeaker}
             aria-pressed={autoSpeak}
-            aria-label={autoSpeak ? 'Mute spoken AI answers' : 'Read AI answers aloud'}
-            title={autoSpeak ? 'Read aloud: ON' : 'Read aloud: OFF'}
-            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+            aria-label={autoSpeak ? 'Mute readout' : 'Read answers aloud'}
+            title={autoSpeak ? 'Read aloud: on' : 'Read aloud: off'}
+            className={cn(
+              'border',
               autoSpeak
-                ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
-                : 'border-slate-700 bg-slate-950 text-slate-400 hover:border-slate-500 hover:text-slate-200'
-            }`}
+                ? 'border-primary/40 bg-primary/10 text-primary hover:bg-primary/15'
+                : 'border-border bg-secondary/50 text-muted-foreground',
+            )}
           >
             {autoSpeak ? (
-              <svg
-                className={`h-4 w-4 ${speaking ? 'animate-pulse' : ''}`}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-              </svg>
+              <Volume2 className={cn('h-4 w-4', speaking && 'animate-pulse')} />
             ) : (
-              <svg
-                className="h-4 w-4"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <line x1="23" y1="9" x2="17" y2="15" />
-                <line x1="17" y1="9" x2="23" y2="15" />
-              </svg>
+              <VolumeX className="h-4 w-4" />
             )}
-          </button>
+          </Button>
         )}
-      </div>
+      </CardHeader>
 
-      <div className="mt-3 flex flex-wrap gap-2">
-        {QUICK_ASKS.map((chip) => (
-          <button
-            key={chip}
-            type="button"
-            disabled={loading}
-            onClick={() => void submitQuestion(chip)}
-            className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/20 focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50"
-          >
-            {chip}
-          </button>
-        ))}
-      </div>
-
-      <form onSubmit={handleSubmit} className="mt-3 flex gap-2">
-        <label htmlFor="ask-match-input" className="sr-only">
-          Ask a question about the match
-        </label>
-        <input
-          id="ask-match-input"
-          type="text"
-          value={question}
-          maxLength={300}
-          onChange={(e) => setQuestion(e.target.value)}
-          placeholder={
-            listening
-              ? 'Listening... speak your question'
-              : 'Ask about scorers, wickets, extras, run rate...'
-          }
-          className={`min-w-0 flex-1 rounded-xl border bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 ${
-            listening
-              ? 'border-rose-500/70 focus:border-rose-500 focus:ring-rose-500/40'
-              : 'border-slate-700 focus:border-emerald-500 focus:ring-emerald-500/40'
-          }`}
-        />
-        {voiceSupported && (
-          <button
-            type="button"
-            onClick={handleToggleVoice}
-            disabled={loading}
-            aria-pressed={listening}
-            aria-label={listening ? 'Stop voice question' : 'Ask by voice'}
-            title={listening ? 'Stop listening' : 'Speak your question'}
-            className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-              listening
-                ? 'border-rose-500 bg-rose-500/20 text-rose-300 animate-pulse focus:ring-rose-400'
-                : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-emerald-500 hover:text-emerald-300 focus:ring-emerald-400'
-            }`}
-          >
-            <svg
-              className="h-4 w-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap gap-1.5">
+          {QUICK_ASKS.map((chip) => (
+            <button
+              key={chip}
+              type="button"
+              disabled={loading}
+              onClick={() => void submitQuestion(chip)}
+              className="rounded-full border border-primary/25 bg-primary/[0.08] px-3 py-1 text-xs font-medium text-primary transition hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
             >
-              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-              <line x1="12" y1="19" x2="12" y2="23" />
-              <line x1="8" y1="23" x2="16" y2="23" />
-            </svg>
-          </button>
-        )}
-        <button
-          type="submit"
-          disabled={loading || question.trim().length === 0}
-          className="shrink-0 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {loading ? 'Asking...' : 'Ask'}
-        </button>
-      </form>
-
-      {error && (
-        <div
-          role="alert"
-          className="mt-3 flex items-start justify-between gap-2 rounded-xl border border-rose-500/45 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
-        >
-          <span>{error}</span>
-          <button
-            type="button"
-            onClick={() => setError(null)}
-            aria-label="Dismiss ask error"
-            className="rounded px-1.5 py-0.5 font-bold opacity-80 hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-rose-400"
-          >
-            ×
-          </button>
+              {chip}
+            </button>
+          ))}
         </div>
-      )}
 
-      <div className="mt-4 space-y-3">
-        {loading && (
-          <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-            <div className="h-3 w-28 animate-pulse rounded bg-slate-800" />
-            <div className="h-4 w-full animate-pulse rounded bg-slate-800" />
-            <div className="h-4 w-3/4 animate-pulse rounded bg-slate-800" />
-          </div>
+        <form onSubmit={handleSubmit} className="flex gap-2">
+          <label htmlFor="ask-match-input" className="sr-only">
+            Ask a question about the match
+          </label>
+          <Input
+            id="ask-match-input"
+            value={question}
+            maxLength={300}
+            onChange={(e) => setQuestion(e.target.value)}
+            placeholder={
+              listening
+                ? 'Listening...'
+                : 'Ask about scorers, wickets, extras...'
+            }
+            className={cn(
+              'min-w-0 flex-1',
+              listening && 'border-rose-500/70 focus-visible:ring-rose-500/40',
+            )}
+          />
+          {voiceSupported && (
+            <Button
+              variant={listening ? 'destructive' : 'outline'}
+              size="icon"
+              onClick={handleToggleVoice}
+              disabled={loading}
+              aria-pressed={listening}
+              aria-label={listening ? 'Stop listening' : 'Ask by voice'}
+              title={listening ? 'Stop listening' : 'Speak your question'}
+              className={cn('h-10 w-10 shrink-0', listening && 'animate-pulse')}
+            >
+              {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+            </Button>
+          )}
+          <Button
+            type="submit"
+            disabled={loading || question.trim().length === 0}
+            className="h-10 shrink-0 px-4"
+          >
+            {loading ? 'Checking...' : 'Ask'}
+          </Button>
+        </form>
+
+        {error && (
+          <Alert role="alert" variant="destructive">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              aria-label="Dismiss ask error"
+              className="rounded p-0.5 opacity-80 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </Alert>
         )}
 
-        {latest && !loading && (
-          <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/25 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-                Latest Answer
-              </p>
-              {ttsSupported && (
-                <button
-                  type="button"
-                  onClick={() => (speaking ? stopSpeaking() : speakAnswer(latest.answer))}
-                  aria-label={speaking ? 'Stop reading answer' : 'Read latest answer aloud'}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-emerald-300/80 transition hover:bg-emerald-500/20 hover:text-emerald-200 focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                >
-                  <svg
-                    className="h-3.5 w-3.5"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                  </svg>
-                </button>
-              )}
+        <div className="space-y-2.5 pt-1">
+          {loading && (
+            <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-4">
+              <Skeleton className="h-3 w-24" />
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-3/4" />
             </div>
-            <p className="mt-1 text-xs text-slate-400">Q: {latest.question}</p>
-            <p className="mt-2 text-sm leading-relaxed text-slate-100">{latest.answer}</p>
-          </div>
-        )}
+          )}
 
-        {history.length > 1 && (
-          <div className="space-y-2 pt-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Previous Questions
-            </p>
-            {history.slice(1).map((item) => (
-              <div
-                key={item.id}
-                className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs"
-              >
-                <p className="font-semibold text-slate-300">Q: {item.question}</p>
-                <p className="mt-1 text-slate-400">{item.answer}</p>
+          {latest && !loading && (
+            <div className="rounded-xl border border-primary/25 bg-primary/[0.07] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
+                  Answer
+                </p>
+                {ttsSupported && (
+                  <button
+                    type="button"
+                    onClick={() => (speaking ? stopSpeaking() : speakAnswer(latest.answer))}
+                    aria-label={speaking ? 'Stop reading answer' : 'Read answer aloud'}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md text-primary/80 transition hover:bg-primary/15 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Volume2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
-            ))}
-          </div>
-        )}
+              <p className="mt-1 text-xs text-muted-foreground">{latest.question}</p>
+              <p className="mt-1.5 text-sm leading-relaxed text-foreground">{latest.answer}</p>
+            </div>
+          )}
 
-        {!latest && !loading && (
-          <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-5 text-center text-xs text-slate-400">
-            Pick a quick question above{voiceSupported ? ', tap the mic,' : ''} or type your own to
-            get a stats-grounded answer.
-          </div>
-        )}
-      </div>
-    </section>
+          {history.length > 1 && (
+            <div className="space-y-2 pt-1">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Earlier
+              </p>
+              {history.slice(1).map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-xl border border-border bg-muted/35 p-3 text-xs"
+                >
+                  <p className="font-semibold text-foreground">{item.question}</p>
+                  <p className="mt-1 text-muted-foreground">{item.answer}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {!latest && !loading && (
+            <div className="rounded-xl border border-dashed border-border bg-muted/30 p-5 text-center text-xs text-muted-foreground">
+              Ask anything about this match — runs, wickets, overs, or players.
+            </div>
+          )}
+        </div>
+      </CardContent>
+    </Card>
   );
 }

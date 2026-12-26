@@ -185,11 +185,26 @@ export interface WsLeaderboardEvent {
   leaderboard: LeaderboardEntry[];
 }
 
+export interface InningsSummary {
+  matchId: string;
+  cycleId: number;
+  innings: 1 | 2;
+  summary: string;
+  highlights: [string, string, string];
+  createdAt: string;
+}
+
+export interface InningsSummariesResponse {
+  summaries: InningsSummary[];
+}
+
 export interface WsInningsSummaryEvent {
   type: 'innings_summary';
   innings: 1 | 2;
+  cycleId?: number;
   summary: string;
   highlights: string[];
+  createdAt?: string;
 }
 
 export type WsServerEvent =

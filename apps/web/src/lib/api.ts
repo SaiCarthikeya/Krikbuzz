@@ -6,9 +6,11 @@ import type {
   CreateChatMessageResponse,
   CreatePredictionRequest,
   CreatePredictionResponse,
+  InningsSummariesResponse,
   LeaderboardResponse,
   MatchesResponse,
   MeResponse,
+  SimulateBallRequest,
   SimulateBallResponse,
 } from '@krikbuzz/shared';
 
@@ -138,10 +140,15 @@ export async function fetchMe(token: string): Promise<MeResponse> {
 export async function simulateBall(
   matchId: string,
   token: string,
+  override?: SimulateBallRequest,
 ): Promise<SimulateBallResponse> {
   return fetchJson<SimulateBallResponse>(
     `/api/matches/${encodeURIComponent(matchId)}/simulate`,
-    { method: 'POST', token },
+    {
+      method: 'POST',
+      token,
+      body: override,
+    },
   );
 }
 
@@ -170,6 +177,14 @@ export async function sendChatMessage(
   return fetchJson<CreateChatMessageResponse>(
     `/api/matches/${encodeURIComponent(matchId)}/chat`,
     { method: 'POST', body: { text }, token },
+  );
+}
+
+export async function fetchInningsSummaries(
+  matchId: string,
+): Promise<InningsSummariesResponse> {
+  return fetchJson<InningsSummariesResponse>(
+    `/api/matches/${encodeURIComponent(matchId)}/summaries`,
   );
 }
 

@@ -11,11 +11,11 @@ export default defineConfig({
       manifest: {
         name: 'Krikbuzz Live',
         short_name: 'Krikbuzz',
-        description: 'Real-time cricket scorecard, predictions, AI commentary, and match Q&A.',
+        description: 'Live cricket scores, over-by-over predictions, crowd chat, and instant match stats.',
         start_url: '/',
         display: 'standalone',
-        theme_color: '#0f172a',
-        background_color: '#020617',
+        theme_color: '#f5f7f6',
+        background_color: '#f5f7f6',
         icons: [
           {
             src: '/pwa-192x192.png',

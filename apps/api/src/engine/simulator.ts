@@ -345,6 +345,10 @@ export class MatchSimulator {
             'DELETE FROM balls WHERE match_id = $1 AND cycle_id < $2',
             [matchId, newCycleId - 1],
           );
+          await client.query(
+            'DELETE FROM innings_summaries WHERE match_id = $1 AND cycle_id < $2',
+            [matchId, newCycleId - 1],
+          );
         }
       }
 
@@ -536,6 +540,10 @@ export class MatchSimulator {
             aiProvider: this.aiProvider,
             matchId,
             innings: currentInnings,
+            cycleId: match.cycle_id,
+            target: currentInnings === 2 ? match.target : null,
+            getSubscriberCount: this.getSubscriberCount,
+            forceLlm: !fromScheduler,
           }).catch((err) => {
             console.error('[ai:summary] Async worker error:', err);
           });
