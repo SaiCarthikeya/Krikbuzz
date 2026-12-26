@@ -4,12 +4,14 @@ Real-time cricket match centre with live ball-by-ball WebSocket streaming, recon
 
 ## Live Demo
 
-- **Live URL:** `<LIVE_DEPLOYED_URL>` *(replace with your deployed frontend URL, e.g. Render / Vercel)*
-- **API Health:** `<LIVE_API_URL>/api/health`
+- **Live URL:** https://krikbuzz-web-osce.onrender.com
+- **API Health:** https://krikbuzz-opod.onrender.com/api/health
+- **Hosting:** Deployed on Render — React + Vite PWA as a Static Site (`krikbuzz-web-osce`), Node/Express + native `ws` API as a Web Service (`krikbuzz-opod`), backed by managed PostgreSQL and **Gemini** AI.
 - **Demo Admin Credentials:**
   - **Email:** `admin@krikbuzz.live` *(configured via `ADMIN_EMAIL`)*
   - **Password:** `AdminPassword123!` *(configured via `ADMIN_PASSWORD` — change in production)*
   - Signing up through the UI or `POST /api/auth/signup` always creates a `fan` account (role escalation is blocked server-side).
+  - *Note:* Render free Web Services sleep after ~15 minutes of inactivity, so the very first request after idle may take a few seconds to wake up.
 
 ---
 
@@ -25,13 +27,13 @@ Real-time cricket match centre with live ball-by-ball WebSocket streaming, recon
 
 ```mermaid
 flowchart LR
-    Web["React + Vite PWA\n(useMatchSocket + Offline Cache\n+ Voice Ask)"]
+    Web["React + Vite PWA\n(useMatchSocket + Offline Cache\n+ Voice Ask + Wicket Alerts\n+ Admin Scenario Popover)"]
     Nginx["Nginx Reverse Proxy\n(HTTP + WS Upgrade)"]
     API1["API Instance 1\n(Express + native ws\n+ Simulator enabled)"]
     API2["API Instance 2\n(Express + native ws\n+ Simulator disabled)"]
     Redis[("Redis 7\nPub/Sub EventBus")]
-    PG[("PostgreSQL 16\n(matches, balls, users,\npredictions, chat_messages)")]
-    AI["Async AI Worker\n(Gemini / Groq + fallback)"]
+    PG[("PostgreSQL 16\n(matches, balls, users,\npredictions, chat_messages,\ninnings_summaries)")]
+    AI["Async AI Worker\n(Gemini active; Groq drop-in\n+ deterministic fallback)"]
 
     Web -- "REST /api + WS /ws?matchId=demo&since=N" --> Nginx
     Nginx --> API1
@@ -42,15 +44,21 @@ flowchart LR
     API2 --> PG
     API1 -. "fire-and-forget\n(viewer-aware)" .-> AI
     AI -. "UPDATE commentary /\npublish summary" .-> Redis
-    AI -. "persist commentary" .-> PG
+    AI -. "persist commentary &\ninnings_summaries" .-> PG
 ```
+
+*(In single-instance deployments such as the live Render demo, `REDIS_URL` is omitted so the API runs cleanly on `InMemoryBus`; setting `REDIS_URL` switches transparently to `RedisBus` for multi-instance G1 scaling via Docker Compose + Nginx.)*
 
 ### Stack Summary
 - **Monorepo:** npm workspaces (`packages/shared`, `apps/api`, `apps/web`).
-- **Realtime:** Native `ws` library at `/ws?matchId=<id>&since=<seq>` backed by `EventBus` (`InMemoryBus` locally, `RedisBus` when `REDIS_URL` is set).
-- **Database:** Raw `pg` (node-postgres) with parameterized SQL and plain SQL migrations (`apps/api/src/db/migrations/001_init.sql`). No ORM.
+- **Realtime:** Native `ws` library at `/ws?matchId=<id>&since=<seq>` backed by `EventBus` (`InMemoryBus` locally / single-instance Render, `RedisBus` when `REDIS_URL` is set).
+- **Database:** Raw `pg` (node-postgres) with parameterized SQL and plain SQL migrations (`001_init.sql`, `002_innings_summaries.sql`). No ORM.
 - **Auth:** `bcryptjs` + HS256 JWT (`jsonwebtoken`).
-- **AI Pipeline:** Gemini / Groq provider with deterministic template fallbacks; LLM commentary runs **off the hot path** and only fires for `demo` simulator ticks when at least 1 WS client is connected (or on admin `/simulate`). G2 innings summaries are pinned to the exact `cycleId`, numerically grounded against LLM hallucinations, persisted in Postgres (`innings_summaries`), and served via `GET /api/matches/:id/summaries`.
+- **AI Pipeline:** The live deployment runs on **Gemini** (`GEMINI_API_KEY`). The provider wrapper (`apps/api/src/ai/provider.ts`) is built to support **Groq** (`GROQ_API_KEY`) as well — set `AI_PRIMARY_PROVIDER=groq` or supply both keys for automatic failover on `429`, `5xx`, network error, or timeout, with deterministic fallbacks if no LLM key is configured.
+  - **Commentary (M6a):** Runs **off the hot path** (fire-and-forget) and only calls the LLM for `demo` simulator ticks when at least 1 WS client is connected (or on admin `/simulate`).
+  - **Chat Moderation (M5):** Enforces the 5-messages-per-10s rate limit (`429`) before running local profanity filtering + LLM `SAFE`/`UNSAFE` moderation (`422`).
+  - **Ask the Match (M6b):** Builds a deterministic `MatchStatsSnapshot` + pre-computed leaders from Postgres first and instructs the LLM to answer strictly from that JSON or refuse.
+  - **Innings Summaries (G2):** Pinned to the exact `cycleId` and `target`, validated with a post-LLM numeric grounding check (`isSummaryGrounded`), persisted in Postgres (`innings_summaries`), served via `GET /api/matches/:id/summaries`, and pushed live over WS.
 - **Bonus & Demo Features:**
   - **Voice Ask:** Mic input via browser `SpeechRecognition` / `webkitSpeechRecognition` (hidden gracefully if unsupported) + speaker toggle (`window.speechSynthesis`).
   - **PWA Offline Scorecard:** `vite-plugin-pwa` (`registerType: 'autoUpdate'`, standalone manifest, asset precaching) + `localStorage` snapshot under `krikbuzz_offline_cache_demo` (scorecard, latest 30 balls, leaderboard, and innings recaps) with instant paint and an offline banner when disconnected.
@@ -81,7 +89,9 @@ Key variables in `apps/api/.env`:
 - `REDIS_URL` — Optional; leave blank to use `InMemoryBus`, or set `redis://localhost:6379` for multi-instance `RedisBus`
 - `JWT_SECRET` — Secret key (at least 32 characters)
 - `ADMIN_EMAIL` / `ADMIN_PASSWORD` — Seeded demo admin account
-- `GEMINI_API_KEY` / `GROQ_API_KEY` — Optional LLM API keys (gracefully falls back to deterministic templates if omitted)
+- `AI_PRIMARY_PROVIDER` — `gemini` (default, used in the live deployment) or `groq`
+- `GEMINI_API_KEY` — Gemini API key used in the live deployment (optional locally; falls back deterministically if omitted)
+- `GROQ_API_KEY` — Optional Groq API key; supported out of the box as a primary provider or automatic failover when Gemini hits `429`/`5xx`/timeout
 - `SIMULATOR_ENABLED` — `true` on one instance to auto-bowl the looping `demo` match
 
 ### 3. Build & run in development
@@ -123,7 +133,10 @@ npm run test:contract
 # Requires a running API server (local or Docker Nginx on :8080)
 npm run test:load
 
-# Run the load test against a remote deployment or Docker Nginx
+# Run the load test against the live Render deployment
+TARGET_API_URL=https://krikbuzz-opod.onrender.com TARGET_WS_URL=wss://krikbuzz-opod.onrender.com npm run test:load
+
+# Or against local Docker Nginx on :8080
 TARGET_API_URL=http://localhost:8080 TARGET_WS_URL=ws://localhost:8080 npm run test:load
 ```
 
@@ -148,7 +161,10 @@ On the frontend, `useMatchSocket` tracks `lastSeqRef` and reconnects with jitter
 2. **Pre-computed leaders:** `computeLeaders()` pre-calculates `topScorer`, `topWicketTaker`, `mostSixes`, and `bestEconomy` so the LLM does not have to rank or sum rows.
 3. **Strict refusal system prompt:** The model is given only the serialized `MATCH_DATA` JSON and instructed never to invent or extrapolate facts—if a question cannot be answered from `MATCH_DATA` (e.g., weather in Mumbai, player age, venue, future predictions), it must return the exact refusal: `"I cannot answer that from the current match data."` When no external LLM key is configured or an upstream call fails, a deterministic snapshot answerer responds with the same grounding and refusal guarantees.
 
-### 3. What Breaks First at 100,000 Concurrent Fans (and How to Scale It)
+### 3. Persistent & Grounded Innings Summaries (G2)
+When Innings 1 or Innings 2 ends, `generateAndPublishInningsSummary()` (`apps/api/src/ai/summary.ts`) snapshots the exact completed `cycleId` and `target` (preventing race conditions during demo match rollover), computes outcome facts (target set, chase win margin in wickets & balls left, defend win margin in runs, or tie), and validates any LLM JSON response with `isSummaryGrounded()` before persisting to `innings_summaries` and publishing over WS. If any number in the LLM output isn't grounded in the snapshot (or the exact `runs/wickets` score is missing), it falls back cleanly to the deterministic 3-highlight summary. Clients hydrate recaps via `GET /api/matches/:id/summaries` and cache them in `localStorage` so summaries survive refreshes and offline loads.
+
+### 4. What Breaks First at 100,000 Concurrent Fans (and How to Scale It)
 1. **First to break — Single-node WebSocket memory, file descriptors, and event-loop fan-out:**
    - 100k open TLS/TCP sockets exceed a single container's RAM (~tens of KB per socket + buffers), default `ulimit -n` file descriptors, and ephemeral port/proxy limits. On a single Node event loop, looping `ws.send()` across 100k sockets per ball risks exceeding the `<1s` fan-out target (especially with backpressure on slow mobile clients).
    - **Fix:** Horizontally scale stateless WS gateway nodes behind L4/L7 load balancers (e.g. 10–20 nodes × 5k–10k sockets each), serialize each event payload once per room (already implemented in `hub.ts`), tune kernel `ulimit -n` / `somaxconn`, and terminate TLS at the edge/CDN (or offload fan-out to a dedicated edge WS service / Go or Rust gateway).
