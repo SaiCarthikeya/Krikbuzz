@@ -31,6 +31,27 @@ interface SpeechRecognitionEventLike {
 
 interface SpeechRecognitionErrorEventLike {
   readonly error?: string;
+  readonly message?: string;
+}
+
+function getVoiceErrorMessage(code: string): string | null {
+  switch (code) {
+    case 'aborted':
+      return null;
+    case 'not-allowed':
+    case 'service-not-allowed':
+      return 'Microphone permission denied. Please allow microphone access to use Voice Ask.';
+    case 'no-speech':
+      return 'No speech detected. Tap the mic and try again.';
+    case 'audio-capture':
+      return 'No microphone was found or it is being used by another app.';
+    case 'network':
+      return 'Speech service could not be reached. Check your connection, or try Chrome/Edge (some browsers like Brave block the Web Speech API).';
+    case 'language-not-supported':
+      return 'Your browser does not support English voice recognition. Please type your question.';
+    default:
+      return `Voice recognition failed (${code}). Please try typing your question.`;
+  }
 }
 
 interface SpeechRecognitionLike {
@@ -157,6 +178,16 @@ export function AskTab({ matchId, token }: AskTabProps) {
 
     stopSpeaking();
     setError(null);
+
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      setError('Voice Ask requires HTTPS (or localhost). Please open the app over HTTPS or type your question.');
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setError('Voice Ask needs an internet connection for speech recognition. Please reconnect or type your question.');
+      return;
+    }
+
     transcriptRef.current = '';
     submittedFromVoiceRef.current = false;
 
@@ -186,12 +217,9 @@ export function AskTab({ matchId, token }: AskTabProps) {
 
     recognition.onerror = (event) => {
       const code = event.error ?? 'unknown';
-      if (code === 'not-allowed' || code === 'service-not-allowed') {
-        setError('Microphone permission denied. Please allow microphone access to use Voice Ask.');
-      } else if (code === 'no-speech') {
-        setError('No speech detected. Tap the mic and try again.');
-      } else if (code !== 'aborted') {
-        setError('Voice recognition failed. Please try typing your question.');
+      const message = getVoiceErrorMessage(code);
+      if (message) {
+        setError(message);
       }
       setListening(false);
       recognitionRef.current = null;

@@ -5,6 +5,14 @@ import {
   isPredictionBucket,
 } from '../src/engine/predictions.js';
 import {
+  answerFromSnapshotFallback,
+  ASK_GREETING_REPLY,
+  ASK_MIC_CHECK_REPLY,
+  ASK_OUT_OF_SCOPE,
+  ASK_REFUSAL,
+  type MatchStatsSnapshot,
+} from '../src/ai/ask.js';
+import {
   applyDelivery,
   buildCommentaryTemplate,
   buildScorecard,
@@ -327,5 +335,102 @@ describe('predictions engine', () => {
       expect(calculatePredictionPoints('0-5', '11+')).toBe(0);
       expect(calculatePredictionPoints('11+', '0-5')).toBe(0);
     });
+  });
+});
+
+describe('ask the match response scoping', () => {
+  const sampleSnapshot: MatchStatsSnapshot = {
+    match: {
+      id: 'demo',
+      title: 'India vs Australia (Live Demo)',
+      teamA: 'IND',
+      teamB: 'AUS',
+      status: 'live',
+      oversPerInnings: 5,
+      cycleId: 1,
+      currentInnings: 1,
+      target: null,
+    },
+    innings: [
+      {
+        innings: 1,
+        battingTeam: 'IND',
+        bowlingTeam: 'AUS',
+        runs: 10,
+        wickets: 1,
+        legalBalls: 3,
+        overs: '0.3',
+        runRate: 20,
+        extras: { wide: 0, noball: 0, bye: 0, legbye: 0, total: 0 },
+        overTotals: [{ over: 1, runs: 10 }],
+      },
+    ],
+    batters: [
+      {
+        name: 'V. Kohli',
+        innings: 1,
+        runs: 10,
+        ballsFaced: 2,
+        fours: 1,
+        sixes: 1,
+        strikeRate: 500,
+        isOut: false,
+      },
+    ],
+    bowlers: [
+      {
+        name: 'M. Starc',
+        innings: 1,
+        legalBalls: 3,
+        overs: '0.3',
+        runsConceded: 10,
+        wickets: 1,
+        economy: 20,
+      },
+    ],
+    leaders: {
+      topScorer: {
+        name: 'V. Kohli',
+        innings: 1,
+        runs: 10,
+        ballsFaced: 2,
+        fours: 1,
+        sixes: 1,
+        strikeRate: 500,
+        isOut: false,
+      },
+      topWicketTaker: {
+        name: 'M. Starc',
+        innings: 1,
+        legalBalls: 3,
+        overs: '0.3',
+        runsConceded: 10,
+        wickets: 1,
+        economy: 20,
+      },
+      mostSixes: null,
+      bestEconomy: null,
+    },
+  };
+
+  it('responds warmly to mic checks and greetings with match-question suggestions', () => {
+    expect(answerFromSnapshotFallback(sampleSnapshot, 'mike testing')).toBe(ASK_MIC_CHECK_REPLY);
+    expect(answerFromSnapshotFallback(sampleSnapshot, 'Mic check 1 2')).toBe(ASK_MIC_CHECK_REPLY);
+    expect(answerFromSnapshotFallback(sampleSnapshot, 'Hello!')).toBe(ASK_GREETING_REPLY);
+    expect(answerFromSnapshotFallback(sampleSnapshot, 'What can you do?')).toBe(ASK_GREETING_REPLY);
+  });
+
+  it('keeps match-data refusal for cricket/factual questions missing from data', () => {
+    expect(answerFromSnapshotFallback(sampleSnapshot, 'Who is the umpire?')).toBe(ASK_REFUSAL);
+    expect(
+      answerFromSnapshotFallback(sampleSnapshot, 'What is the weather in Mumbai right now?'),
+    ).toBe(ASK_REFUSAL);
+  });
+
+  it('guides users back to match topics for general unrelated questions', () => {
+    expect(answerFromSnapshotFallback(sampleSnapshot, 'Tell me a joke')).toBe(ASK_OUT_OF_SCOPE);
+    expect(answerFromSnapshotFallback(sampleSnapshot, 'What is the capital of France?')).toBe(
+      ASK_OUT_OF_SCOPE,
+    );
   });
 });
