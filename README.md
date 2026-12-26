@@ -137,6 +137,35 @@ TARGET_API_URL=http://localhost:8080 TARGET_WS_URL=ws://localhost:8080 npm run t
 
 ---
 
+## Documentation
+- **[ARCHITECTURE.md](ARCHITECTURE.md)** — Full system diagram, PostgreSQL ER/data model, reconnect replay state machine, AI grounding & quota design, key trade-offs, and 100k-fan scaling plan.
+
+## Feature Status
+
+| Area | Status | Notes |
+| --- | --- | --- |
+| Auth (M1) — signup, login, `/me`, RBAC | Done | `bcryptjs` + HS256 JWT; signup hardcodes `role = 'fan'`; admin-only `/simulate` |
+| Matches & Balls (M2) | Done | Raw `pg`, looping 5-over `demo` match, `GET /api/matches/:id/balls?since=` |
+| Realtime WebSocket Hub (M3) | Done | Native `ws` at `/ws`, Buffer-During-Replay dedupe, jittered exponential backoff |
+| Predictions & Leaderboard (M4) | Done | Future-over locking (`409`), unique per over (`409`), auto-scoring + live WS push |
+| Fan Chat & Moderation (M5) | Done | `5/10s` rate limit (`429`) before local profanity + LLM moderation (`422`) |
+| AI Commentary (M6a) | Done | Async fire-and-forget, viewer + highlight gated, `15s` throttle, template fallback |
+| Ask the Match (M6b) + Voice Ask | Done | Grounded snapshot, `30s` cache, dynamic intent-scoring fallback, SpeechRecognition + TTS |
+| Multi-instance Pub/Sub (G1) | Done | `RedisBus` live on Render Key Value (`krikbuzz:match:<id>`) + Docker Compose 2×API + Nginx |
+| AI Innings Summaries (G2) | Done | Cycle-pinned, `isSummaryGrounded()` check, persisted in `innings_summaries` |
+| PWA Offline Scorecard & Wicket Alerts | Done | `vite-plugin-pwa`, `localStorage` snapshot (latest 30 balls), deduplicated notifications |
+| Admin Scenario Popover | Done | Trigger `Dot`, `1`, `2`, `4`, `6`, `Wicket`, `Wide`, `No Ball`, or random delivery |
+
+## AI Usage Log
+
+| Tool / Model | Where Used | Notes |
+| --- | --- | --- |
+| **Runtime — Gemini (`gemini-3.5-flash-lite`)** | Commentary, chat moderation, Ask the Match, innings summaries | Free tier on Render; protected by `429` cooldown (`Retry-After`/60s), highlight gating, `15s` commentary throttle, `30s` Ask cache, and deterministic fallbacks |
+| **Runtime — Groq (optional failover)** | Same AI pipeline via `apps/api/src/ai/provider.ts` | Drop-in secondary/primary via `GROQ_API_KEY` & `AI_PRIMARY_PROVIDER=groq` |
+| **Development — Coding Assistant (Antigravity / Gemini)** | Spec-driven implementation, UI polish, AI grounding/dynamic Q&A refactor, quota protection, unit/contract tests, and docs (`README.md`, `ARCHITECTURE.md`) | All changes verified via `npm run build` and Vitest suites |
+
+---
+
 ## Walkthrough Architecture Notes
 
 ### 1. Reconnect Replay (`REPLAYING` -> `pendingBuffer` -> Dedupe Drain -> `LIVE`)
@@ -166,6 +195,6 @@ When Innings 1 or Innings 2 ends, `generateAndPublishInningsSummary()` (`apps/ap
 2. **Second to break — Postgres connection pool & replay query storms on reconnect:**
    - If a match event or brief network blip causes tens of thousands of fans to reconnect simultaneously with `?since=N`, every socket hitting `SELECT * FROM balls WHERE seq > $2` will exhaust the Postgres connection pool and saturate CPU/I/O.
    - **Fix:** Serve reconnect replays from an in-memory/Redis ring buffer (or Redis Streams / `ZRANGEBYSCORE`) holding the latest cycle's balls (only a few hundred small JSON objects per match), add PgBouncer in transaction-pooling mode for DB traffic, and apply jittered exponential backoff (already implemented on the client).
-3. **Third to break — Write/fan-out bottlenecks on chat, predictions, and Redis Pub/Sub:**
-   - A single Redis Pub/Sub channel fans out every message to every node, and high-frequency fan chat/prediction writes can contend on a single primary DB.
-   - **Fix:** Shard Pub/Sub by match ID (or use Kafka/NATS JetStream for durable replayable streams), batch leaderboard recomputation after each over, and enforce distributed rate limiting (Redis token bucket/sliding window) instead of per-instance memory so `429` limits hold across all API replicas.
+3. **Third to break — Write/fan-out bottlenecks on chat, predictions, and distributed limits:**
+   - Per-match Redis Pub/Sub channels (`krikbuzz:match:${matchId}`) already scope broadcasts to interested subscribers, but high-frequency fan chat/prediction writes can still contend on a single primary DB and in-memory rate limits don't share state across replicas.
+   - **Fix:** Move to Kafka/NATS JetStream for durable replayable streams if Pub/Sub saturates, batch leaderboard recomputation after each over, and enforce distributed rate limiting (Redis token bucket/sliding window) so `429` limits hold across all API replicas.
